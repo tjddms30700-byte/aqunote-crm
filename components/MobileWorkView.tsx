@@ -1,7 +1,9 @@
 "use client";
 import ReservationLinkIntegrity from '@/components/ReservationLinkIntegrity';
 import {lessonTrack} from '@/lib/lessonTrack';
-import {ReactNode,useEffect,useRef,useState} from 'react';
+import {createScheduleReadGate} from '@/lib/scheduleReadGate';
+import {getActiveBranchId,useBranchWatch} from '@/lib/branchContext';
+import {ReactNode,useEffect,useMemo,useRef,useState} from 'react';
 import Link from 'next/link';
 import {useRouter} from 'next/navigation';
 import {CompactTrialSlot,HoldingSlotInfo} from '@/components/ScheduleBusinessActions';
@@ -23,12 +25,31 @@ export default function MobileWorkView({view,forcedTrack}:{view:'home'|'sessions
  useEffect(()=>{if(view!=='sessions')return;let alive=true;deskRpc('desk_operations_resources',{p_member:null}).then(r=>{if(alive)setTeachers(r.staff||[]);}).catch(()=>{});return()=>{alive=false;};},[view]);
  const [holdingInfo,setHoldingInfo]=useState<any>(null);const router=useRouter(),[date,setDate]=useState(localDay()),[data,setData]=useState<any>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[expanded,setExpanded]=useState<Record<string,boolean>>({});
  const [sheet,setSheet]=useState<any>(null),[quick,setQuick]=useState<any>(null),[query,setQuery]=useState(''),[members,setMembers]=useState<any[]>([]),[receipts,setReceipts]=useState<any[]>([]);
- const [receipt,setReceipt]=useState({spent_at:localDay(),amount:'',vendor:'',item:'',category:'사무용품·소모품',payment_method:'CORPORATE_CARD'}),[file,setFile]=useState<File|null>(null);const sheetDialog=useRef<HTMLDivElement>(null);const uploaded=useRef<{file:File;path:string}|null>(null),generation=useRef(0),lock=useRef(false);
- async function load(){const n=++generation.current;setError('');try{const d=await mobileRpc('mobile_context',{p_date:date});d.slots=visibleScheduleSlots(await hydrateTrialStatuses(visibleScheduleSlots(d.slots)));if(n!==generation.current)return;if(forcedTrack)d.slots=d.slots.filter((s:any)=>lessonTrack(s.track)===forcedTrack);setData(d);if(view==='members')setMembers(await mobileRpc('mobile_members'));if(view==='expense')setReceipts(await mobileRpc('mobile_receipts'));}catch(e:any){if(n===generation.current){setData(null);setError(e.message);}}}
- useEffect(()=>{void load();const refresh=()=>void load();window.addEventListener(MOBILE_CHANGED,refresh);window.addEventListener('focus',refresh);return()=>{generation.current++;window.removeEventListener(MOBILE_CHANGED,refresh);window.removeEventListener('focus',refresh);};},[date,view,forcedTrack]);
+ const [receipt,setReceipt]=useState({spent_at:localDay(),amount:'',vendor:'',item:'',category:'사무용품·소모품',payment_method:'CORPORATE_CARD'}),[file,setFile]=useState<File|null>(null);const sheetDialog=useRef<HTMLDivElement>(null);const uploaded=useRef<{file:File;path:string}|null>(null),lock=useRef(false);
+ const [branchId,setBranchId]=useState<string|null>(null),gate=useMemo(createScheduleReadGate,[]);
+ const scope=JSON.stringify([date,view,forcedTrack,branchId]);const currentScope=useRef(scope);currentScope.current=scope;
+ const loadedBranch=useRef<string|null|undefined>(undefined);
+ useBranchWatch(()=>setBranchId(getActiveBranchId()));
+ useEffect(()=>{setBranchId(getActiveBranchId());return()=>gate.reset();},[gate]);
+ async function load(afterWrite=false){
+  if(currentScope.current!==scope)return;
+  return gate.run(scope,async current=>{
+   const fresh=()=>current()&&currentScope.current===scope;
+   try{
+    const d=await mobileRpc('mobile_context',{p_date:date});
+    d.slots=visibleScheduleSlots(await hydrateTrialStatuses(visibleScheduleSlots(d.slots)));
+    if(!fresh())return;
+    if(forcedTrack)d.slots=d.slots.filter((s:any)=>lessonTrack(s.track)===forcedTrack);
+    loadedBranch.current=branchId;setData(d);setError('');
+    if(view==='members'){const rows=await mobileRpc('mobile_members');if(fresh())setMembers(rows);}
+    if(view==='expense'){const rows=await mobileRpc('mobile_receipts');if(fresh())setReceipts(rows);}
+   }catch(e:any){if(fresh()){if(loadedBranch.current!==branchId)setData(null);setError(e.message);}}
+  },afterWrite);
+ }
+ useEffect(()=>{if(branchId!==getActiveBranchId())return;if(loadedBranch.current!==branchId){setData(null);setError('');}void load();const refresh=()=>{if(document.visibilityState==='visible')void load();};const changed=()=>void load(true);window.addEventListener(MOBILE_CHANGED,changed);window.addEventListener('focus',refresh);return()=>{window.removeEventListener(MOBILE_CHANGED,changed);window.removeEventListener('focus',refresh);};},[date,view,forcedTrack,branchId]);
  useEffect(()=>{if(!sheet)return;const prior=document.activeElement as HTMLElement|null,old=document.body.style.overflow;document.body.style.overflow='hidden';sheetDialog.current?.querySelector<HTMLButtonElement>('button[aria-label="팝업 닫기"]')?.focus();const key=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!lock.current){e.preventDefault();setSheet(null);setError('');}if(e.key==='Tab'){const nodes=Array.from(sheetDialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],input:not(:disabled),textarea:not(:disabled)')||[]).filter(n=>n.getClientRects().length);const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}};document.addEventListener('keydown',key);return()=>{document.body.style.overflow=old;document.removeEventListener('keydown',key);prior?.focus();};},[sheet?.type]);
  async function act(fn:()=>Promise<void>){if(lock.current)return;lock.current=true;setBusy(true);setError('');try{await fn();}catch(e:any){setError(e.message);}finally{lock.current=false;setBusy(false);}}
- async function attendance(slot:any,action:string,n:any=null){await act(async()=>{await mobileRpc('mobile_finish_lesson',{p_slot:slot.id,p_action:action,p_note:n});setSheet(null);await load();window.dispatchEvent(new Event(MOBILE_CHANGED));});}
+ async function attendance(slot:any,action:string,n:any=null){await act(async()=>{await mobileRpc('mobile_finish_lesson',{p_slot:slot.id,p_action:action,p_note:n});setSheet(null);window.dispatchEvent(new Event(MOBILE_CHANGED));});}
  async function memberQuick(slot:any){setSheet({type:'quick',slot});setQuick(null);await act(async()=>setQuick(await mobileRpc('mobile_member_quick',{p_member:slot.member_id})));}
  const slots=(data?.slots||[]).filter((s:any)=>!s.deleted_at&&!['cancelled'].includes(s.status)&&(!teacherFilter||s.staff_id===teacherFilter)),completed=slots.filter((s:any)=>['done','present','completed'].includes(s.status)).length,percent=slots.length?Math.round(completed/slots.length*100):0;
  async function copyRenewal(m:any){const center=m.track==='ground'?'위례아쿠 리커버리케어존(지상재활)':'위례아쿠수중운동센터';const text=`안녕하세요, ${m.guardian_name||m.name} 보호자님 🙂\n${center}입니다.\n\n우리 ${m.name} 회원님의 운동 회원권이 현재 잔여 2회 남아 재등록 일정을 미리 안내드립니다.\n운동 루틴과 기존 예약 시간대가 끊김 없이 유지될 수 있도록 편하신 때에 데스크 또는 카카오톡으로 말씀해주세요.\n늘 함께해 주셔서 감사합니다. 🩵`;
@@ -39,7 +60,7 @@ export default function MobileWorkView({view,forcedTrack}:{view:'home'|'sessions
  return <main className={'aqu-mobile-work aqu-premium-mobile mx-auto max-w-2xl space-y-4 px-4'+(view==='sessions'?' aqu-premium-timeline':'')} style={{background:'#F8FAFC',minHeight:'100dvh'}}>
   {view==='sessions'?<header className="aqu-mobile-work-header aqu-timeline-header"><p data-testid="timeline-briefing" aria-live="polite" className="mb-2 text-xs font-medium leading-relaxed text-slate-500">{dateCaption}{!data?(error?' · 수업 정보를 확인하지 못했어요':' · 일정을 확인하고 있어요'):`, ${dateWord} ${slots.length?`예정된 수업 ${slots.length}건이 있어요 🌿`:'예정된 수업이 없어요 🌿'}`}</p><div className="flex items-center justify-between gap-3"><div className="min-w-0"><h1 className="text-2xl font-extrabold tracking-tight text-slate-900">오늘 내 수업</h1><p className="mt-1 text-xs text-slate-400">{data?.me?.name||'직원 로그인 확인'} · <span>v3.89.0</span></p></div><MobileBookingLauncher track={forcedTrack||'aqua'} date={date} onSaved={async(nextDate)=>{if(nextDate&&nextDate!==date)setDate(nextDate);else await load();}}/></div></header>:<header className="aqu-mobile-work-header flex items-center justify-between gap-2"><div><h1 className="text-2xl font-extrabold tracking-tight text-slate-900">{view==='home'?'오늘의 아쿠노트':view==='members'?'회원':'지출·영수증'}</h1><p className="text-xs text-slate-500">{data?.me?.name||'직원 로그인 확인'} · 모바일 전용</p></div><span className="text-[10px] text-slate-400">v3.89.0</span></header>}
 
-  {view==='sessions'&&<ReservationLinkIntegrity track={forcedTrack} onChanged={load}/>}
+  {view==='sessions'&&<ReservationLinkIntegrity key={branchId||'none'} branchId={branchId} track={forcedTrack} onChanged={()=>load(true)}/>}
   {error&&<div role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{error}<div className="mt-2 flex gap-3"><button onClick={()=>void load()} className="underline">다시 확인</button><Link href="/login" className="underline">로그인</Link></div></div>}
   {!data&&!error&&<p role="status" className={box}>안전하게 불러오는 중…</p>}
   {data&&view==='home'&&<><CommuteCard data={data} onChange={()=>void load()} onLessons={()=>router.push('/schedule')}/><div className={'aqu-kpi-grid grid gap-3 '+(data.me.manager?'grid-cols-3':'grid-cols-2')}><div className={box+' !p-3'}><p className="text-xs">당일 출석률</p><b>{percent}%</b><p className="text-[10px]">{completed}/{slots.length}건</p></div>{data.me.manager&&<div className={box+' !p-3'}><p className="text-xs">당일 매출</p><b className="text-sm">{Number(data.revenue||0).toLocaleString()}원</b></div>}<div className={box+' !p-3'}><p className="text-xs">미처리 알림</p><b>{data.pending}건</b></div></div><Link href="/schedule" className={btn+' block text-center'}>오늘 내 수업 확인</Link>{data.me.manager&&<section className={box}><h2 className="mb-2 font-bold">재결제 안내 · 잔여 2회</h2>{data.renewals.length?data.renewals.map((m:any)=><button key={m.member_id} onClick={()=>void copyRenewal(m)} className="flex min-h-12 w-full items-center justify-between border-t py-3 text-sm"><b>{m.name}</b><span className="text-teal-800">카톡 문구 복사</span></button>):<p className="text-sm text-slate-500">현재 대상이 없습니다.</p>}</section>}<Link href="/mobile-expense" className={btn+' block bg-teal-800 text-center !text-white'}>📷 법카·지출 영수증 촬영</Link><Link href="/attendance-staff" className="block p-2 text-center text-xs underline">근태 대장 · 센터 위치 설정</Link></>}

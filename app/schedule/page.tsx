@@ -17,6 +17,7 @@
 // ═══════════════════════════════════════════════════════════════
 
 "use client";
+import {createScheduleReadGate} from '@/lib/scheduleReadGate';
 import ReservationLinkIntegrity from '@/components/ReservationLinkIntegrity';
 import {DateBusinessActions as DateActionSheet,NewTrialModal,CompactTrialSlot,HoldingSlotInfo} from '@/components/ScheduleBusinessActions';
 import {CalendarPaymentModal,StaffScheduleModal} from '@/components/CalendarOperationsModals';
@@ -28,7 +29,7 @@ import BookingWorkflowActions,{BookingBadges} from '@/components/BookingWorkflow
 import {deskRpc,bookingPayload} from '@/lib/deskBooking';
 import {ResponsiveWork} from "@/components/MobileWorkView";
 
-import { useEffect, useState, useMemo, useRef } from "react";
+import { useEffect, useState, useMemo, useRef, useCallback } from "react";
 import Link from "next/link";
 import {usePathname} from "next/navigation";
 import {lessonTrack} from '@/lib/lessonTrack';
@@ -167,6 +168,7 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
   useEffect(()=>{if(window.matchMedia("(max-width: 767px)").matches)setView("agenda");},[]);
   useEffect(() => {
     const now = new Date();
+    setBranchId(getActiveBranchId());
     setYear(now.getFullYear());
     setMonth0(now.getMonth());
     setSelectedDate(todayStr());
@@ -176,10 +178,12 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
   const [members, setMembers] = useState<any[]>([]);
   const [staff, setStaff]     = useState<any[]>([]);
   const [loading, setLoading] = useState(true),[trialSyncError,setTrialSyncError]=useState(""),[calendarLoadError,setCalendarLoadError]=useState("");
-  const loadVersion=useRef(0);
-  useEffect(()=>{const refresh=()=>{void loadAll();};window.addEventListener(TRIALS_CHANGED,refresh);return()=>window.removeEventListener(TRIALS_CHANGED,refresh);},[year,month0]);
-
-  useEffect(()=>{const refresh=()=>{if(document.visibilityState==='visible')void loadAll();};const visible=()=>{if(document.visibilityState==='visible')void loadAll();};window.addEventListener('focus',refresh);window.addEventListener('aqunote-mobile-work-changed',refresh);document.addEventListener('visibilitychange',visible);const timer=setInterval(refresh,30000);return()=>{window.removeEventListener('focus',refresh);window.removeEventListener('aqunote-mobile-work-changed',refresh);document.removeEventListener('visibilitychange',visible);clearInterval(timer);};},[year,month0]);
+  const [branchId,setBranchId]=useState<string|null>(null);
+  const gate=useMemo(createScheduleReadGate,[]);
+  const loadedBranch=useRef<string|null|undefined>(undefined);
+  const activeRead=useRef({year,month0,branchId});
+  activeRead.current={year,month0,branchId};
+  useBranchWatch(()=>setBranchId(getActiveBranchId()));
 
   // Modal
   const [modal, setModal] = useState<{date: string, time?: string, editing?: any} | null>(null);
@@ -251,11 +255,7 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
   });
   const [scheduleConfigLoaded, setScheduleConfigLoaded] = useState(false);
 
-  // ✅ v3.28.3: 초기 로드 + 연/월 변경 시 자동 재조회 (year/month0이 설정된 이후에만)
-  useEffect(() => { loadScheduleConfig(); }, []);
-  useEffect(() => {
-    if (year > 0) loadAll();
-  }, [year, month0]);
+  useEffect(() => { void loadScheduleConfig(); }, [branchId]);
 
   // ✅ v3.20.4: 시간표 설정 저장 시 즉시 재로드 + 지점 전환 이벤트 수신
   useEffect(() => {
@@ -314,11 +314,35 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
 
   const [plans, setPlans] = useState<any[]>([]);
 
-  async function loadAll() {
-    const requestVersion=++loadVersion.current;setTrialSyncError("");setCalendarLoadError("");
-    setLoading(true);
-    const branchId = getActiveBranchId();
-    console.log(`[v3.34.2] loadAll 시작 - branch_id=${branchId || "(없음)"} (build: v3.34.2 · SQL deleted_at 안전가드 + 대시보드 라이트모드 + 근무직원 퇴사자 제외)`);
+  const loadAll=useCallback(() => requestCalendar(true),[gate]);
+  function requestCalendar(afterWrite=false){
+    const {year,month0,branchId}=activeRead.current;
+    if(!year)return Promise.resolve();
+    return gate.run(JSON.stringify([year,month0,branchId]),async current=>{
+      // Only the first load (or a different center) can hide the current grid.
+      if(loadedBranch.current!==branchId){setLoading(true);setCalendarLoadError('');}
+      try{await readCalendar(year,month0,branchId,()=>{
+        const active=activeRead.current;
+        return current()&&active.year===year&&active.month0===month0&&active.branchId===branchId;
+      });}catch(error){
+        const active=activeRead.current;
+        if(current()&&active.year===year&&active.month0===month0&&active.branchId===branchId)setCalendarLoadError('시간표 조회에 실패했습니다. 잠시 후 다시 조회해주세요.');
+      }finally{
+        const active=activeRead.current;
+        if(current()&&active.year===year&&active.month0===month0&&active.branchId===branchId)setLoading(false);
+      }
+    },afterWrite);
+  }
+  useEffect(()=>()=>gate.reset(),[gate]);
+  useEffect(()=>{if(year>0)void requestCalendar();},[year,month0,branchId]);
+  useEffect(()=>{
+    const refresh=()=>{if(document.visibilityState==='visible')void requestCalendar();};
+    const events=['focus',TRIALS_CHANGED,'aqunote-mobile-work-changed'];
+    events.forEach(e=>window.addEventListener(e,refresh));document.addEventListener('visibilitychange',refresh);
+    const interval=setInterval(refresh,30000);
+    return()=>{events.forEach(e=>window.removeEventListener(e,refresh));document.removeEventListener('visibilitychange',refresh);clearInterval(interval);};
+  },[gate]);
+  async function readCalendar(year:number,month0:number,branchId:string|null,current:()=>boolean){
     // ✅ branch_id 필터 (컴럼 미존재 시 폴백)
     const safeBranchQuery = async (baseFn: () => any, filterFn: (q: any) => any) => {
       if (!branchId || branchId === "ALL") return await baseFn();  // ✅ v3.48.7: 전체 지점 모드면 필터 미적용
@@ -339,8 +363,7 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
     // 안전 가드: rangeStart/End 유효성 검증
     if (!/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(rangeStart) || !/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(rangeEnd)) {
       console.error(`[v3.34.2] ❌ 잘못된 날짜 범위 감지! rangeStart=${rangeStart}, rangeEnd=${rangeEnd}, year=${year}, month0=${month0}`);
-      setLoading(false);
-      return;
+      throw new Error('잘못된 시간표 조회 범위');
     }
     console.log(`[v3.34.2] fetch range: ${rangeStart} ~ ${rangeEnd} (year=${startY}, month0=${startM0})`);
 
@@ -367,8 +390,8 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
       // ✅ v3.20.9: memberships 자동 로드 → 시간표 셀에 회원권 이름 + 잔여/총회수 자동 표시
       supabase.from("memberships").select("*"),
     ]);
-    if(requestVersion!==loadVersion.current)return;
-    if(sRes.error){setCalendarLoadError('시간표 전체 조회를 완료하지 못했습니다. 빈자리로 판단하거나 중복 등록하지 말고 다시 조회해주세요. '+String(sRes.error?.message||sRes.error));setLoading(false);return;}
+    if(!current())return;
+    if(sRes.error){setCalendarLoadError('시간표 전체 조회를 완료하지 못했습니다. 빈자리로 판단하거나 중복 등록하지 말고 다시 조회해주세요. '+String(sRes.error?.message||sRes.error));return;}
     // Do not hide a real reservation because its old membership was cancelled/refunded.
     // The reservation remains visible; deduction eligibility is checked separately at attendance/save.
     let rawSlots=visibleScheduleSlots(sRes.data);
@@ -381,8 +404,9 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
       console.log(`[v3.28.2] 샘플 row keys:`, Object.keys(rawSlots[0]));
     }
     // ✅ v3.28.2: 클라이언트 측 branch_id 2차 필터링 제거 → 서버에서 이미 필터 완료
-    try{rawSlots=visibleScheduleSlots(await hydrateTrialStatuses(rawSlots));}catch(e:any){if(requestVersion===loadVersion.current)setTrialSyncError(e.message);}
-    if(requestVersion!==loadVersion.current)return;
+    let trialError='';try{rawSlots=visibleScheduleSlots(await hydrateTrialStatuses(rawSlots));}catch(e:any){trialError=String(e?.message||e);}
+    if(!current())return;
+    loadedBranch.current=branchId;setCalendarLoadError('');setTrialSyncError(trialError);
     setSlots(rawSlots);
     setMembers(mRes.data || []);
     // Keep the original staff attached to existing reservations. Availability for NEW bookings is separate.
@@ -392,11 +416,7 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
     setAttendance(aRes.data || []);
     setPlans(plRes.data || []);
     setMemberships(msRes.data || []);
-    setLoading(false);
   }
-
-  // ✅ 지점 전환 이벤트 감지
-  useBranchWatch(() => loadAll());
 
   // 예약 클릭 시 액션 시트 열기
   function openQuickAction(slot: any) {
@@ -1706,8 +1726,8 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
         </div>
       </div>
 
-      <ReservationLinkIntegrity track={trackTab} onChanged={loadAll}/>
-      {calendarLoadError&&<div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{calendarLoadError}<button type="button" onClick={()=>void loadAll()} className="ml-2 underline">시간표 다시 조회</button></div>}
+      <ReservationLinkIntegrity key={branchId||'none'} branchId={branchId} track={trackTab} onChanged={loadAll}/>
+      {calendarLoadError&&<div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{calendarLoadError}<button type="button" onClick={()=>void requestCalendar()} className="ml-2 underline">시간표 다시 조회</button></div>}
       {(teacherFilter||memberSearchQ)&&<p role="status" className="rounded-xl border border-sky-200 bg-white p-3 text-sm text-slate-700">현재 담당자·회원 검색 필터가 적용되어 일부 예약만 보입니다. <button type="button" className="underline" onClick={()=>{setTeacherFilter('');setMemberSearchQ('');}}>전체 예약 보기</button></p>}
       {trialSyncError&&<p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">체험 메모 조회 확인: {trialSyncError}</p>}
       {/* ✅ v3.20.10: 통합 탭바 – 시간표에서도 회원DB·출결장·사인이력 바로 이동 */}
@@ -1774,8 +1794,8 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
         </div>
       )}
 
-      {loading ? (
-        <div className="text-center py-10 text-gray-500">로딩 중...</div>
+      {(loading || loadedBranch.current!==branchId) ? (
+        <div className="text-center py-10 text-gray-500">{calendarLoadError&&!loading?"시간표를 표시할 수 없습니다.":"로딩 중..."}</div>
       ) : view === "agenda" ? (
         <MobileAgenda date={selectedDate} onDate={(date:string)=>{setSelectedDate(date);const [y,m]=date.split("-").map(Number);setYear(y);setMonth0(m-1);}}
           slots={slotsByDate[selectedDate]||[]} members={members} staff={staff} onEdit={openEditModal} onStatus={quickStatus}
