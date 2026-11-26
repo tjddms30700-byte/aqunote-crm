@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo, Suspense } from "react";
+import { useEffect, useState, useMemo, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import HomeButton from "@/components/HomeButton";
@@ -10,9 +10,12 @@ import {
   FileSignature, FileText, Plus, X, Save, Trash2, Search,
   UserCheck, Users, Calendar, ChevronLeft, Printer, Download, Link2
 } from "lucide-react";
-import ContractSignaturePad, { CenterSeal } from "@/components/ContractSignaturePad";
+import { CenterSeal } from "@/components/ContractSignaturePad";
+import {createPortal} from 'react-dom';
+import SignaturePadModal from '@/components/SignaturePadModal';
+import {AQUA_REFUND,AQUA_PREPAY,AQUA_MAKEUP,AQUA_ATTENDANCE,AQUA_HYGIENE,CONTRACT_CHECKS,CONTRACT_REVISION} from '@/lib/contractPolicy3946';
 // ✅ v3.60.0: 템플릿 공용 모듈 분리
-import { CONTRACT_TYPES, typeLabel, buildContractTitle, typeColor, TEMPLATES } from "@/lib/contractTemplates";
+import { CONTRACT_TYPES, ACTIVE_CONTRACT_TYPES, typeLabel, buildContractTitle, typeColor, TEMPLATES } from "@/lib/contractTemplates";
 
 /**
  * v3.20.11: 계약서 폼 관리
@@ -27,17 +30,6 @@ import { CONTRACT_TYPES, typeLabel, buildContractTitle, typeColor, TEMPLATES } f
 function todayStr() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
-}
-
-// ✅ v3.60.0: 전자서명 링크 복사 (유형별 공개 서명 페이지 URL)
-// ✅ v3.61.0: 대상 지정 시 해당 회원/직원 정보가 자동 입력되는 링크 생성
-function copySignLink(contractType: string, target?: { kind: "member" | "staff"; id: string; name: string }) {
-  let url = `${window.location.origin}/contract-sign?type=${contractType}`;
-  if (target?.id) url += `&${target.kind}=${target.id}`;
-  navigator.clipboard.writeText(url).then(
-    () => alert(`✅ 서명 링크가 복사되었습니다.${target ? `\n\n👤 대상: ${target.name} (정보 자동 입력)` : ""}\n\n${url}\n\n카카오톡·문자로 전달하면 상대방이 바로 작성·서명할 수 있습니다.`),
-    () => prompt("아래 링크를 복사하세요:", url)
-  );
 }
 
 export default function ContractsPageWrapper() {
@@ -55,11 +47,7 @@ function ContractsPage() {
   // ✅ v3.39.0: 등록된 회원권 목록 로드 (가변 선택용)
   const [plans, setPlans] = useState<any[]>([]);
   // ✅ v3.61.0: 전자서명 링크 대상 선택 (자동입력)
-  const [signMemberId, setSignMemberId] = useState("");
-  const [signStaffId, setSignStaffId] = useState("");
   // ✅ v3.61.1: 대상 검색어
-  const [signMemberQ, setSignMemberQ] = useState("");
-  const [signStaffQ, setSignStaffQ] = useState("");
   // ✅ v3.39.3: 관리자 설정 페이지(/settings/programs)의 이용 프로그램 목록 로드
   const [servicePrograms, setServicePrograms] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -67,6 +55,9 @@ function ContractsPage() {
   const [filterType, setFilterType] = useState("");
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<any | null>(null);
+  const [signRole,setSignRole]=useState<'signature'|'counter_signature'|null>(null);
+  const saveLock=useRef(false);
+  const [loadError,setLoadError]=useState("");
   const searchParams = useSearchParams();
 
   useEffect(() => { loadAll(); }, []);
@@ -88,8 +79,8 @@ function ContractsPage() {
       member_type: searchParams?.get("member_type") || "",
       lead_id: leadId,
     };
-    if (newType && subjectKind) {
-      openNewByType(newType, subjectKind, subjectId, subjectName, extraFromUrl);
+    if (newType && ACTIVE_CONTRACT_TYPES.some(t=>t.v===newType&&t.cat===subjectKind)) {
+      openNewByType(newType, subjectKind as "staff" | "member", subjectId, subjectName, extraFromUrl);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
@@ -257,7 +248,9 @@ function ContractsPage() {
       center_name: fd.center_name || "위례아쿠수중운동센터",
       guardian: fd.guardian || fd.guardian_name || "",
       guardian_name: fd.guardian_name || fd.guardian || subjName,
-      guardian_relation: fd.guardian_relation || fd.relation || "머니",
+      guardian_relation: fd.guardian_relation || fd.relation || "",
+      plan: fd.plan_name || fd.plan || "", sessions: fd.sessions || "", sessions_per_week: fd.sessions_per_week || "",
+      period_start: editingObj?.start_date || "", period_end: editingObj?.end_date || "",
       relation: fd.relation || fd.guardian_relation || "",
       child_name: fd.child_name || "",
       child_birth: fd.child_birth || "",
@@ -282,6 +275,7 @@ function ContractsPage() {
       // ✅ v3.39.2: 지상재활 계약서 자동 계산 변수
       // 만료일: 계약일 + 유효기간(개월) - 1일 자동 계산 (period_end 직접 입력 시 우선)
       end_date: (() => {
+        if(editingObj?.contract_type==="employment_fixed")return editingObj.end_date||"";
         if (fd.period_end && String(fd.period_end).trim()) return fd.period_end;
         if (editingObj?.end_date) return editingObj.end_date;
         const startStr = fd.period_start || editingObj?.contract_date || editingObj?.start_date;
@@ -309,13 +303,13 @@ function ContractsPage() {
     let out = body;
     for (const [k, v] of Object.entries(vars)) {
       const re = new RegExp(`\\{\\{\\s*${k}\\s*\\}\\}`, "g");
-      out = out.replace(re, String(v ?? ""));
+      out = out.replace(re, () => String(v ?? ""));
     }
     // 또한 form_data의 임의 키도 자동 치환
     for (const [k, v] of Object.entries(fd)) {
-      if (vars[k] !== undefined) continue;
+      if (vars[k] !== undefined || !/^[a-z_][a-z0-9_]*$/i.test(k)) continue;
       const re = new RegExp(`\\{\\{\\s*${k}\\s*\\}\\}`, "g");
-      out = out.replace(re, String(v ?? ""));
+      out = out.replace(re, () => String(v ?? ""));
     }
     return out;
   }
@@ -331,8 +325,11 @@ function ContractsPage() {
       address?: string; member_type?: string; lead_id?: string;
     }
   ) {
+    if(!ACTIVE_CONTRACT_TYPES.some(t=>t.v===contractType&&t.cat===subCat))return;
     // 기본 form_data에 URL에서 전달받은 리드 데이터 병합
     const baseForm: any = defaultFormDataFor(contractType, subCat);
+    baseForm.template_revision=CONTRACT_REVISION;
+    if(contractType.startsWith("employment")){baseForm.base_salary="";baseForm.weekday_hours="";baseForm.saturday_hours="";baseForm.pay_day="";}
     if (extra) {
       if (extra.phone) baseForm.phone = baseForm.phone || extra.phone;
       if (extra.phone) baseForm.worker_phone = baseForm.worker_phone || extra.phone;
@@ -344,6 +341,7 @@ function ContractsPage() {
       if (extra.lead_id) baseForm.lead_id = extra.lead_id;
     }
     setEditing({
+      _branch:getActiveBranchId(),
       contract_type: contractType,
       subject_kind: subCat,
       subject_id: subjectId,
@@ -355,43 +353,30 @@ function ContractsPage() {
       body: TEMPLATES[contractType] || "",
       form_data: baseForm,
       signature: "", counter_signature: "", status: "draft", note: "",
-      auto_renew: true,
+      auto_renew: false,
       renew_period_months: subCat === "staff" ? 12 : 12,
       // v3.20.36: 리드 원본 ID 보존 (추후 leads_inbox에 promoted_member_id 연결)
       _lead_id: extra?.lead_id || null,
     });
   }
-  useBranchWatch(() => loadAll());
+  useBranchWatch(() => {setEditing(null);setSignRole(null);void loadAll();});
 
   async function loadAll() {
-    setLoading(true);
+    setLoading(true);setLoadError('');
+    const {data:{session}}=await supabase.auth.getSession();
     const branchId = getActiveBranchId();
-    const bf = (q: any) => branchId ? q.eq("branch_id", branchId) : q;
+    if(!session||!branchId||branchId==='ALL'){setContracts([]);setMembers([]);setStaffList([]);setLoadError('직원 로그인 후 계약서를 관리할 센터를 선택해주세요.');setLoading(false);return;}
+    const result=await supabase.from('contracts').select('*').eq('branch_id',branchId).order('contract_date',{ascending:false});
+    if(result.error)setLoadError('계약서 이력을 조회하지 못했습니다. 센터 권한과 계약서 저장 설정을 확인해주세요.');
+    setContracts(result.data||[]);
 
-    // contracts 테이블 (자동 폴백)
-    let contractsData: any[] = [];
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const r = await bf(supabase.from("contracts").select("*")).order("contract_date", { ascending: false });
-      if (!r.error) { contractsData = r.data || []; break; }
-      if (r.error.code === "42703" || r.error.message?.includes("branch_id")) {
-        const r2 = await supabase.from("contracts").select("*").order("contract_date", { ascending: false });
-        if (!r2.error) { contractsData = r2.data || []; break; }
-      }
-      if (r.error.code === "42P01" || r.error.message?.includes("does not exist")) {
-        // 테이블 없음
-        contractsData = [];
-        break;
-      }
-      break;
-    }
-    setContracts(contractsData);
 
     // v3.20.36: 정식 회원 + 체험/상담 리드 통합 조회 (계약서 대상자 검색에서 체험/상담 회원도 노출)
     // ✅ v3.39.0: membership_plans 병렬 로드 (계약서 회원권 드롭다운)
     // ✅ v3.39.3: service_programs 병렬 로드 (관리자 설정 페이지 자동 반영)
     const [mRes, lRes, planRes, progRes] = await Promise.all([
-      supabase.from("members").select("id, name, member_type, phone, guardian_name, birth, status, extra").is("deleted_at", null).order("name"),
-      supabase.from("leads_inbox").select("id, consult_form, status, promoted_member_id, created_at").is("promoted_member_id", null).order("created_at", { ascending: false }).limit(200),
+      supabase.from("members").select("id, name, member_type, phone, guardian_name, birth, status, extra").eq("branch_id",branchId).is("deleted_at", null).order("name"),
+      supabase.from("leads_inbox").select("id, consult_form, status, promoted_member_id, created_at").eq("branch_id",branchId).is("promoted_member_id", null).order("created_at", { ascending: false }).limit(200),
       supabase.from("membership_plans").select("*").eq("is_active", true).order("sort_order", { ascending: true }),
       supabase.from("service_programs").select("*").eq("is_active", true).order("sort_order", { ascending: true }),
     ]);
@@ -454,7 +439,7 @@ function ContractsPage() {
     });
     setMembers(merged);
     // v3.20.36: 재직자 필터링 – status='resigned' 및 is_active=false 제외
-    const sRes = await supabase.from("staff").select("*").order("name");
+    const sRes = await supabase.from("staff").select("*").eq("branch_id",branchId).order("name");
     const activeStaff = (sRes.data || []).filter((s: any) => {
       const st = String(s?.status || "").toLowerCase();
       if (st === "resigned" || st === "retired" || st === "inactive") return false;
@@ -497,61 +482,40 @@ function ContractsPage() {
     thisMonth: contracts.filter(c => c.contract_date?.startsWith(new Date().toISOString().slice(0,7))).length,
   }), [contracts]);
 
-  function openNew(subCat: "staff" | "member") {
-    // ✨ v3.33.0: 회원은 통합 4페이지 계약서를 기본으로 생성
-    const contractType = subCat === "staff" ? "employment" : "member_unified";
-    setEditing({
-      contract_type: contractType,
-      subject_kind: subCat,
-      subject_id: "",
-      subject_name: "",
-      title: "",
-      contract_date: todayStr(),
-      start_date: todayStr(),
-      end_date: "",
-      body: TEMPLATES[contractType] || "",
-      // ✅ v3.20.15: 상담신청서처럼 필드별 개별 입력 (form_data JSON 저장)
-      form_data: subCat === "staff" ? {
-        // 근로계약서 기본 필드 (위례아쿠수중운동센터 실제 양식)
-        workplace: "경기도 하남시 위례대로 190, 위례효성 해링턴타워 203호 아쿠수중운동센터",
-        duty: "아동발달에 대한 상담 및 지원사업 (발달바우처, 교육청 바우처 등)에 따른 관련 업무 수행, 행정 업무와 운영업무 보조, 아동발달에 대한 상담 및 치료 수중감각통합 등에 관련한 업무 수행",
-        weekday_hours: "13:00 ~ 22:00 (휴게 19:30~20:30, 1시간)",
-        saturday_hours: "10:00 ~ 14:30 (휴게 12:00~12:30, 30분)",
-        base_salary: 2100000,
-        meal_allowance: 200000,
-        transport_allowance: 0,
-        bonus_yn: "있음 (금액 상이함)",
-        pay_day: 15,
-        pay_method: "근로자 명의 예금통장 입금",
-        insurance_employment: true,
-        insurance_industrial: true,
-        insurance_pension: true,
-        insurance_health: true,
-        employer_name: "위례아쿠수중운동센터",
-        employer_ceo: "하유정",
-        worker_phone: "",
-      } : {
-        // 회원 이용계약서 기본 필드
-        guardian: "",
-        phone: "",
-        plan_name: "",
-        sessions: 0,
-        amount: 0,
-      },
-      signature: "",
-      counter_signature: "",
-      status: "draft",
-      note: "",
-      auto_renew: true,
-      renew_period_months: 12,
-    });
+  function canSign(ed:any,notify=true){
+    const missing:string[]=[];const fd=ed?.form_data||{};const required=CONTRACT_CHECKS[ed?.contract_type];
+    if(!required||ed?._viewOnly||ed._branch!==getActiveBranchId())return false;
+    if(!ed.subject_name?.trim()||!ed.contract_date)missing.push('대상 이름과 계약일');
+    if(['member_unified','summary'].includes(ed.contract_type)&&![AQUA_REFUND,AQUA_PREPAY,AQUA_MAKEUP,AQUA_ATTENDANCE,AQUA_HYGIENE].every(section=>ed.body?.includes(section)))missing.push('계약서와 요약서의 공통 운영 규정');
+    if(!ed.body?.trim()||/\{\{[^}]+\}\}/.test(applyTemplateVars(ed.body,ed)))missing.push('본문의 미입력 항목');
+    if(ed.contract_type==='staff_privacy'&&!fd.staff_role?.trim())missing.push('소속·직책');
+    if(ed.contract_type==='member_unified'){
+      if(!(fd.plan_name||fd.plan)||!(Number(fd.sessions)>0)||!(Number(fd.total_amount)>0)||!ed.start_date||!ed.end_date||ed.end_date<ed.start_date)missing.push('프로그램·기간·회차·총액');
+    }
+    if(ed.contract_type==='employment_fixed'&&(!ed.end_date||ed.end_date<ed.start_date))missing.push('기간제 종료일');
+    if(ed.contract_type.startsWith('employment')){
+      const keys=ed.contract_type==='employment_daily'?['work_days_hours','daily_hours','wage_terms','break_time','leave_terms','pay_day','pay_method','workplace','duty','insurance_terms']:['weekday_hours','saturday_hours','leave_terms','pay_day','pay_method','workplace','duty','insurance_terms'];
+      if(!ed.start_date||keys.some(k=>!String(fd[k]??'').trim())||(ed.contract_type!=='employment_daily'&&!(Number(fd.base_salary)>0)))missing.push('근무일·시간·휴게·임금·지급·휴일 정보');
+    }
+    for(const c of required)if(fd[c.key]!==true)missing.push(c.label);
+    if(missing.length&&notify)alert('서명 전 확인: '+missing.join(' / '));
+    return !missing.length;
   }
-
-  async function save() {
+  function documentKey(ed:any){return JSON.stringify([ed.contract_type,ed.title,ed.subject_kind,ed.subject_id,ed.subject_name,ed.contract_date,ed.start_date,ed.end_date,ed.body,ed.form_data,ed.auto_renew,ed.renew_period_months]);}
+  function beginSign(role:'signature'|'counter_signature'){
+    if(!canSign(editing))return;
+    setEditing((ed:any)=>({...ed,title:ed.title||buildContractTitle(ed.contract_type,ed.subject_name,ed.contract_date),_view:'preview'}));setSignRole(role);
+  }
+  async function save(){if(saveLock.current)return;saveLock.current=true;try{await persist();}finally{saveLock.current=false;}}
+  async function persist() {
+    if(!editing||editing._viewOnly||!ACTIVE_CONTRACT_TYPES.some(t=>t.v===editing.contract_type))return;
+    if(!editing.id&&editing.contract_type==='member_unified'&&!editing.body.includes(AQUA_REFUND))return alert('최신 환불 조항을 확인해주세요.');
+    const signed=!!(editing.signature&&editing.counter_signature)&&editing._signatureKey===documentKey(editing);
+    if((editing.signature||editing.counter_signature)&&(!signed||!canSign(editing)))return alert('본문·조건이 변경되었거나 서명이 부족합니다. 양쪽 서명을 다시 받아주세요.');
     // ✅ v3.39.2: 저장 직전 title이 비어있거나 신규 규칙 미적용 시 자동 생성
     if (editing) {
       const ct = editing.contract_type;
-      const shouldAutoRename = ct === "member_unified" || ct === "ground_care";
+      const shouldAutoRename = !editing.signature && !editing.counter_signature && (ct === "member_unified" || ct === "ground_care");
       if (shouldAutoRename) {
         const expected = buildContractTitle(ct, editing.subject_name || "", editing.contract_date);
         if (!editing.title || editing.title !== expected) {
@@ -574,14 +538,11 @@ function ContractsPage() {
         return;
       }
     }
-    // 근로계약·비밀유지 등 직원 계약서도 서명 유도 검증
-    if (!editing.signature) {
-      const proceed = confirm("⚠️ 아직 서명하지 않았습니다.\n그대로 초안으로 저장하시겠습니까?");
-      if (!proceed) return;
-    }
-
-    const orgId = (await supabase.from("organizations").select("id").limit(1).single()).data?.id;
     const branchId = getActiveBranchId();
+    if(!branchId||branchId==='ALL'||editing._branch!==branchId)return alert('센터를 다시 선택한 뒤 계약서를 열어주세요.');
+    const {data:{session}}=await supabase.auth.getSession();if(!session)return alert('직원 로그인이 필요합니다.');
+    const {data:branch}=await supabase.from('branches').select('org_id').eq('id',branchId).maybeSingle();
+    const orgId=branch?.org_id;if(!orgId)return alert('선택한 센터의 소속을 확인할 수 없습니다.');
     const payload: any = {
       org_id: orgId,
       ...(branchId ? { branch_id: branchId } : {}),
@@ -593,10 +554,10 @@ function ContractsPage() {
       contract_date: editing.contract_date,
       start_date: editing.start_date || null,
       end_date: editing.end_date || null,
-      body: editing.body,
+      body: signed ? resolvedBody(editing) : editing.body,
       signature: editing.signature || null,
       counter_signature: editing.counter_signature || null,
-      status: editing.status,
+      status: signed ? "signed" : "draft",
       note: editing.note || null,
       // ✅ v3.20.15: 필드 값 JSON 저장 (상담신청서과 동일 방식)
       form_data: editing.form_data || null,
@@ -607,502 +568,40 @@ function ContractsPage() {
       termination_reason: editing.termination_reason || null,
     };
 
-    // 자동 컬럼 폴백
-    let lastErr: any = null;
-    let savedId: string | null = editing.id || null;
-    for (let attempt = 0; attempt < 8; attempt++) {
-      const call = editing.id
-        ? supabase.from("contracts").update(payload).eq("id", editing.id).select().single()
-        : supabase.from("contracts").insert(payload).select().single();
-      const { data, error } = await call;
-      if (!error) {
-        savedId = data?.id || editing.id;
-        // v3.20.21: 서명 완료 시 회원/직원 문서로 자동 링크
-        if (savedId && editing.signature && editing.status === "signed") {
-          await autoLinkToDocument(savedId, editing, orgId);
-          // v3.20.22: 서명 완료 시 PDF Storage 자동 생성
-          await generateAndUploadPdf(savedId);
-        }
-        alert((editing.id ? "✅ 계약서가 수정되었습니다" : "✅ 계약서가 저장되었습니다") +
-          (editing.signature && editing.status === "signed"
-            ? `\n\n📄 ${editing.subject_kind === "staff" ? "직원 문서함" : "회원 문서함"}으로 자동 저장되었습니다`
-            : ""));
-        setEditing(null);
-        loadAll();
-        return;
-      }
-      lastErr = error;
-      if (error.code === "42P01" || error.message?.includes("does not exist")) {
-        alert(`❌ contracts 테이블이 없습니다.\n\n💡 아래 SQL을 Supabase에서 먼저 실행하세요:\n\nCREATE TABLE contracts (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  org_id UUID, branch_id UUID,\n  contract_type TEXT NOT NULL,\n  subject_kind TEXT, subject_id UUID, subject_name TEXT,\n  title TEXT, contract_date DATE, start_date DATE, end_date DATE,\n  body TEXT, signature TEXT, counter_signature TEXT,\n  status TEXT DEFAULT 'draft', note TEXT,\n  created_at TIMESTAMPTZ DEFAULT NOW()\n);\nALTER TABLE contracts ENABLE ROW LEVEL SECURITY;\nCREATE POLICY contracts_all ON contracts FOR ALL USING (true) WITH CHECK (true);`);
-        return;
-      }
-      const m = error.message.match(/'([^']+)' column|column "([^"]+)"/);
-      const missing = m?.[1] || m?.[2];
-      if (missing && missing in payload) { delete payload[missing]; continue; }
-      break;
-    }
-    alert("저장 실패: " + (lastErr?.message || "알 수 없는 오류"));
-  }
-
-  // v3.20.21: 계약서 서명 완료 시 회원/직원 문서함으로 자동 복사
-  async function autoLinkToDocument(contractId: string, ed: any, orgId: string | undefined) {
-    try {
-      const subjectKind = ed.subject_kind;
-      const subjectId = ed.subject_id;
-      if (!subjectId || !subjectKind) return;
-
-      const typeLabelText = typeLabel(ed.contract_type);
-      const fileName = `${ed.subject_name}_${typeLabelText}_${ed.contract_date}.pdf`;
-      const category = ed.contract_type === "employment" ? "contract"
-                      : ed.contract_type === "nda" ? "contract"
-                      : ed.contract_type === "resignation" ? "resignation"
-                      : ed.contract_type === "incident" ? "incident"
-                      : ed.contract_type === "member_service" ? "contract"
-                      : ed.contract_type === "privacy" ? "privacy"
-                      : ed.contract_type === "safety" ? "safety"
-                      : "contract";
-
-      if (subjectKind === "staff") {
-        // 이미 링크된 문서 있는지 확인
-        const { data: existing } = await supabase.from("staff_documents")
-          .select("id").eq("contract_id", contractId).maybeSingle();
-        if (existing?.id) return;
-
-        const { data: ins, error } = await supabase.from("staff_documents").insert({
-          staff_id: subjectId,
-          org_id: orgId,
-          category,
-          title: `${typeLabelText} (자동생성)`,
-          file_name: fileName,
-          file_size: 0,
-          mime_type: "application/pdf",
-          memo: `계약서 관리에서 자동 생성된 문서 (계약서 ID: ${contractId})`,
-          contract_id: contractId,
-        }).select().single();
-        if (!error && ins?.id) {
-          await supabase.from("contracts").update({ auto_doc_id: ins.id }).eq("id", contractId);
-        }
-      } else if (subjectKind === "member") {
-        const { data: existing } = await supabase.from("documents")
-          .select("id").eq("contract_id", contractId).maybeSingle();
-        if (existing?.id) return;
-
-        const { data: ins, error } = await supabase.from("documents").insert({
-          org_id: orgId,
-          member_id: subjectId,
-          category,
-          filename: fileName,
-          file_size: 0,
-          mime_type: "application/pdf",
-          description: `${typeLabelText} - 계약서 관리에서 자동 생성 (계약서 ID: ${contractId})`,
-          contract_id: contractId,
-        }).select().single();
-        if (!error && ins?.id) {
-          await supabase.from("contracts").update({ auto_doc_id: ins.id }).eq("id", contractId);
-        }
-      }
-    } catch (e) {
-      console.warn("autoLinkToDocument fallback:", e);
-    }
+    const saveQuery=editing.id?supabase.from('contracts').update(payload).eq('id',editing.id).eq('branch_id',branchId).eq('status','draft'):supabase.from('contracts').insert(payload);
+    const {data,error}=await saveQuery.select('id,status,body,signature,counter_signature').single();
+    if(error||!data||data.status!==payload.status||data.body!==payload.body||(signed&&(data.signature!==payload.signature||data.counter_signature!==payload.counter_signature)))return alert('계약서 저장 확인에 실패했습니다. 다시 저장하기 전에 계약서 목록을 확인해주세요.');
+    setEditing({...editing,id:data.id,body:data.body,status:data.status,_view:'preview',_viewOnly:signed});
+    alert(signed?'서명 완료본을 계약서 목록에 저장했습니다. PDF 저장 또는 인쇄로 사본을 교부하세요.':'초안을 저장했습니다.');
+    void loadAll();
   }
 
   async function del(c: any) {
+    if(c.status!=="draft"||!ACTIVE_CONTRACT_TYPES.some(t=>t.v===c.contract_type)||c.form_data?.template_revision!==CONTRACT_REVISION)return;
+    const branchId=getActiveBranchId();if(!branchId||branchId!==c.branch_id)return;
     if (!confirm(`"${c.title}" 계약서를 삭제할까요?\n\n삭제된 데이터는 복구할 수 없습니다.`)) return;
-    const { error } = await supabase.from("contracts").delete().eq("id", c.id);
+    const { error } = await supabase.from("contracts").delete().eq("id", c.id).eq("branch_id",branchId).eq("status","draft");
     if (error) return alert("삭제 실패: " + error.message);
     loadAll();
   }
 
-  function handlePrint() {
-    // ✨ v3.33.0: 통합 회원이용계약서(4페이지) 전용 인쇄 분기
-    if (editing?.contract_type === "member_unified") {
-      const html = renderUnifiedContractHtml(editing);
-      const w = window.open("", "_blank", "width=900,height=1200");
-      if (!w) { alert("팝업 차단이 해제되어 있는지 확인해 주세요."); return; }
-      w.document.write(html);
-      w.document.close();
-      w.focus();
-      setTimeout(() => w.print(), 500);
-      return;
-    }
-    // ✅ v3.20.18: 계약서로 보기 모드에서만 프린트 (편집 UI 숨김)
-    if (editing?._view !== "preview") {
-      setEditing({ ...editing, _view: "preview" });
-      setTimeout(() => window.print(), 300);
-      return;
-    }
-    window.print();
+  function resolvedBody(ed:any){
+    if(ed?.status==='signed'&&[CONTRACT_REVISION,'2026-11-26'].includes(ed.form_data?.template_revision))return ed.body||'';
+    if(ed?._viewOnly)return applyTemplateVars(ed.body||'',ed);
+    const fields=CONTRACT_CHECKS[ed.contract_type]||[];
+    return applyTemplateVars(ed.body||'',ed)+(fields.length?'\n\n확인 및 동의 내역\n'+fields.map(x=>(ed.form_data?.[x.key]?'✓ ':'□ ')+x.label).join('\n'):'');
   }
-
-  // ✨ v3.33.0: 통합 회원이용계약서 4페이지 HTML 렌더링
-  function renderUnifiedContractHtml(ed: any): string {
-    const fd = ed?.form_data || {};
-    const plan: string = (fd.plan || "STANDARD").toUpperCase();
-    const isSTD = plan === "STANDARD";
-    const isADV = plan === "ADVANCED";
-    const isPREM = plan === "PREMIUM";
-    const check = (b: boolean) => (b ? "■" : "□");
-    const num = (n: any) => (n ? Number(n).toLocaleString() : "0");
-    const signImg = ed?.signature ? `<img class="sig" src="${ed.signature}" alt="sig"/>` : "";
-    const sealImg = `<img class="seal" src="/center_seal.png" alt="seal"/>`;
-    const today = new Date().toISOString().slice(0, 10);
-    const subject = ed?.subject_name || fd.name || "";
-    const contractDate = ed?.contract_date || today;
-    const perAmt = Number(fd.per_session_amount || (isSTD ? 130000 : isADV ? 122500 : 150000));
-    const sessions = Number(fd.sessions || 4);
-    const totalAmt = Number(fd.total_amount || (perAmt * sessions));
-
-    // 각 페이지 공통 헤더
-    const pageHeader = (n: number, title: string) => `
-      <div class="pg-hd">
-        <div class="pg-hd-l"><b>아쿠수중운동센터</b> · 회원 통합 이용계약서</div>
-        <div class="pg-hd-r">Page ${n} / 4 · ${title}</div>
-      </div>`;
-    const pageFooter = `<div class="pg-ft">생성일: ${today} · 아쿠수중운동센터 · 사업자등록번호 680-04-03475</div>`;
-    const signBlock = (roleLabel: string) => `
-      <div class="sign-block">
-        <div class="sign-row">
-          <div class="sign-cell">${roleLabel}: <b>${subject || "-"}</b> <span class="in">(서명)</span>${signImg}</div>
-          <div class="sign-cell">센터: <b>아쿠수중운동센터</b> 대표 서명 <span class="in">(인)</span>${sealImg}</div>
-        </div>
-        <div class="sign-date">서명일: ${contractDate}</div>
-      </div>`;
-
-    return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"/>
-<title>회원 이용계약서 · 통합 (${subject})</title>
-<link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/variable/pretendardvariable.css" rel="stylesheet"/>
-<style>
-  @page { size: A4; margin: 12mm 14mm; }
-  * { box-sizing: border-box; }
-  body { font-family: 'Pretendard Variable', Pretendard, 'Noto Sans KR', sans-serif; font-size: 10pt; line-height: 1.5; color: #111; margin: 0; word-break: keep-all; letter-spacing: -0.02em; }
-  .page { page-break-after: always; padding: 4mm 0; min-height: 260mm; position: relative; }
-  .page:last-child { page-break-after: auto; }
-  .pg-hd { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 2px solid #0284c7; padding-bottom: 4px; margin-bottom: 8mm; font-size: 9pt; color: #0f172a; }
-  .pg-hd-l { font-size: 11pt; }
-  .pg-hd-r { color: #0284c7; font-weight: 700; }
-  h1.doc-title { text-align: center; font-size: 18pt; font-weight: 800; margin: 0 0 3mm 0; letter-spacing: -0.03em; }
-  h2.sec { font-size: 12pt; font-weight: 700; margin: 4mm 0 2mm 0; padding: 3px 8px; background: linear-gradient(90deg, #e0f2fe, transparent); border-left: 4px solid #0284c7; }
-  h3.sub { font-size: 10.5pt; font-weight: 700; margin: 3mm 0 1mm 0; color: #0369a1; }
-  p { margin: 1.5mm 0; }
-  ul { margin: 1.5mm 0; padding-left: 6mm; }
-  li { margin: 0.5mm 0; }
-  table.info { width: 100%; border-collapse: collapse; margin: 3mm 0; }
-  table.info th, table.info td { border: 1px solid #cbd5e1; padding: 4px 8px; font-size: 9.5pt; text-align: left; }
-  table.info th { background: #f1f5f9; width: 25%; font-weight: 700; }
-  .plan-box { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6mm; margin: 4mm 0; }
-  .plan-card { border: 2px solid #cbd5e1; border-radius: 8px; padding: 4mm; text-align: center; background: #fff; }
-  .plan-card.selected { border-color: #0284c7; background: linear-gradient(180deg, #f0f9ff, #fff); box-shadow: 0 0 0 1px #0284c7 inset; }
-  .plan-card .plan-name { font-size: 11pt; font-weight: 800; color: #0369a1; margin-bottom: 2mm; }
-  .plan-card.selected .plan-name { color: #0284c7; }
-  .plan-card .plan-price { font-size: 13pt; font-weight: 800; color: #0f172a; }
-  .plan-card .plan-desc { font-size: 8.5pt; color: #64748b; margin-top: 2mm; }
-  .plan-check { font-size: 14pt; margin-right: 3px; color: #0284c7; }
-  .consent-item { border: 1px solid #e2e8f0; border-radius: 6px; padding: 3mm 4mm; margin: 2mm 0; background: #fafafa; }
-  .consent-item .head { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 10.5pt; margin-bottom: 1.5mm; }
-  .consent-item .box { display: inline-block; width: 12pt; text-align: center; }
-  .sign-block { position: absolute; bottom: 10mm; left: 0; right: 0; border-top: 2px solid #0284c7; padding-top: 4mm; }
-  .sign-row { display: flex; justify-content: space-around; gap: 12mm; }
-  .sign-cell { flex: 1; font-size: 10pt; padding: 2mm 4mm; text-align: center; }
-  .sign-cell .in { color: #94a3b8; font-size: 9pt; }
-  .sig { display: inline-block; vertical-align: middle; height: 32px; max-width: 26mm; object-fit: contain; margin-left: 2px; mix-blend-mode: multiply; }
-  .seal { display: inline-block; vertical-align: middle; height: 14mm; width: 14mm; object-fit: contain; margin-left: 2px; }
-  .sign-date { text-align: center; font-size: 9pt; color: #475569; margin-top: 3mm; }
-  .pg-ft { position: absolute; bottom: 3mm; left: 0; right: 0; text-align: center; font-size: 8pt; color: #94a3b8; }
-  .warn { background: #fef3c7; border-left: 4px solid #f59e0b; padding: 3mm 4mm; border-radius: 4px; margin: 3mm 0; font-size: 9.5pt; }
-  .risk { background: #fee2e2; border-left: 4px solid #dc2626; padding: 3mm 4mm; border-radius: 4px; margin: 3mm 0; font-size: 9.5pt; }
-</style></head><body>
-
-<!-- ================== PAGE 1: 이용계약서 ================== -->
-<div class="page">
-  ${pageHeader(1, "이용계약서")}
-  <h1 class="doc-title">회원 이용계약서 (통합)</h1>
-
-  <h2 class="sec">제1조 (계약자 및 기본정보)</h2>
-  <table class="info">
-    <tr><th>회원명</th><td>${subject || "-"}</td><th>생년월일</th><td>${fd.birth || "-"}</td></tr>
-    <tr><th>보호자</th><td>${fd.guardian || "-"} (${fd.guardian_relation || "-"})</td><th>연락처</th><td>${fd.phone || "-"}</td></tr>
-    <tr><th>주소</th><td colspan="3">${fd.address || "-"}</td></tr>
-  </table>
-
-  <h2 class="sec">제2조 (선택 요금제)</h2>
-  <div class="plan-box">
-    <div class="plan-card ${isSTD ? "selected" : ""}">
-      <div><span class="plan-check">${check(isSTD)}</span> <span class="plan-name">STANDARD</span></div>
-      <div class="plan-price">₩130,000 / 회</div>
-      <div class="plan-desc">주 1회 고정<br/>일대일 맞춤 수중재활 · 기초기능 회복</div>
-    </div>
-    <div class="plan-card ${isADV ? "selected" : ""}">
-      <div><span class="plan-check">${check(isADV)}</span> <span class="plan-name">ADVANCED</span></div>
-      <div class="plan-price">₩122,500 / 회</div>
-      <div class="plan-desc">주 2회 고정<br/>집중 재활 · 회당 7,500원 할인</div>
-    </div>
-    <div class="plan-card ${isPREM ? "selected" : ""}">
-      <div><span class="plan-check">${check(isPREM)}</span> <span class="plan-name">PREMIUM</span></div>
-      <div class="plan-price">₩150,000 / 회</div>
-      <div class="plan-desc">주 2회 고정<br/>마스터 전담 · 프리미엄 솔루션</div>
-    </div>
-  </div>
-
-  <h2 class="sec">제3조 (계약기간 및 수강료)</h2>
-  <table class="info">
-    <tr><th>계약기간</th><td>${fd.period_start || "-"} ~ ${fd.period_end || "-"}</td><th>이용회수</th><td>총 ${sessions}회 (주 ${fd.sessions_per_week || (isSTD ? 1 : 2)}회 고정)</td></tr>
-    <tr><th>회당 수강료</th><td>₩${num(perAmt)}</td><th>총 결제금액</th><td><b style="color:#0284c7">₩${num(totalAmt)}</b></td></tr>
-  </table>
-
-  <h2 class="sec">제4조 (월 정액 선납제 및 사전 재결제)</h2>
-  <p>본 센터는 지정 요일·시간 고정제로 운영되며, 해당 달의 주차(월 4회 또는 5회)에 따라 월 수강료를 선납하는 방식입니다. 스케줄 우선 배정을 위해 수업 잔여 회차가 2회기 남은 시점에 다음 달 사전 재결제가 진행됩니다.</p>
-
-  <h2 class="sec">제5조 (보강 및 차감 규정)</h2>
-  <p>개인 사정, 병결 등으로 인한 결석 시, <b>[다음 달(익월) 이내]</b>에 사전 예약 후 보강을 완료하셔야 합니다. 기한 내 미완료된 보강 회차는 자동 소멸(차감) 처리됩니다. (센터 사정 외 이월 불가)</p>
-
-  <h2 class="sec">제6조 (출석률 관리)</h2>
-  <p>수중재활의 연속성과 효과적인 수업 관리를 위해 <b>월 출석률 60% 미만</b> 시 대기자로 전환될 수 있습니다.</p>
-
-  <div class="consent-item">
-    <div class="head"><span class="box">${check(fd.agree_contract)}</span> 본인은 상기 이용계약의 전 조항을 이해하였으며, 이에 동의합니다.</div>
-  </div>
-
-  ${signBlock("회원(보호자)")}
-  ${pageFooter}
-</div>
-
-<!-- ================== PAGE 2: 개인정보 동의서 ================== -->
-<div class="page">
-  ${pageHeader(2, "개인정보 동의서")}
-  <h1 class="doc-title">개인정보 수집 및 이용 동의서</h1>
-
-  <h2 class="sec">1. 수집하는 개인정보 항목</h2>
-  <ul>
-    <li>필수: 성명, 생년월일, 연락처, 주소, 보호자 성명·관계·연락처</li>
-    <li>필수: 건강 문진정보(기저질환, 복용 약물, 알레르기), 응급 연락처</li>
-    <li>선택: 수업 사진/영상(수업 개선 및 홍보 목적)</li>
-  </ul>
-
-  <h2 class="sec">2. 수집 · 이용 목적</h2>
-  <ul>
-    <li>회원 관리 및 수업 예약·출결 관리</li>
-    <li>수중재활 프로그램 설계 및 상담에 따른 개인 맞춤 서비스 제공</li>
-    <li>응급상황 발생 시 응급처치 및 보호자 통지</li>
-    <li>요금 정산 및 세금계산서 발행</li>
-  </ul>
-
-  <h2 class="sec">3. 보유 · 이용 기간</h2>
-  <p>회원 탈퇴 시까지(수집일로부터 최대 5년). 관계 법령이 정한 경우 해당 기간까지 보관합니다.</p>
-
-  <h2 class="sec">4. 동의를 거부할 권리와 허용할 범위</h2>
-  <p>회원은 개인정보 수집·이용에 대한 동의를 거부할 권리가 있으나, 필수 항목을 거부할 경우 회원 등록 및 수업 제공이 제한될 수 있습니다.</p>
-
-  <div class="consent-item">
-    <div class="head"><span class="box">${check(fd.agree_privacy_required)}</span> [필수] 개인정보 수집·이용에 동의합니다.</div>
-    <p style="font-size:9pt;color:#64748b;margin:0;">미동의 시 회원 등록 불가</p>
-  </div>
-  <div class="consent-item">
-    <div class="head"><span class="box">${check(fd.agree_privacy_optional)}</span> [선택] 수업 사진/영상 확보 및 센터 홍보 목적 사용에 동의합니다.</div>
-    <p style="font-size:9pt;color:#64748b;margin:0;">미동의 시에도 회원 등록 및 수업 이용에는 지장 없음</p>
-  </div>
-
-  ${signBlock("회원(보호자)")}
-  ${pageFooter}
-</div>
-
-<!-- ================== PAGE 3: 안전 · 입수 동의서 ================== -->
-<div class="page">
-  ${pageHeader(3, "안전 · 입수 동의서")}
-  <h1 class="doc-title">안전 및 입수 동의서</h1>
-
-  <h2 class="sec">1. 수질 및 운영 환경</h2>
-  <ul>
-    <li>수온: 31~35℃ (재활·수중운동 특화 온도)</li>
-    <li>pH 5.8~8.6 · 잔류염소 0.4~3.0 ppm · 여과기 압력 0.5~2.5 bar</li>
-    <li>매일 관계 법령에 따른 수질 검사 및 안전장비 점검 시행</li>
-  </ul>
-
-  <h2 class="sec">2. 입수 전 준수 사항</h2>
-  <ul>
-    <li>입수 전 반드시 샤워 및 화장실 사용을 완료해 주십시오.</li>
-    <li>수영복, 수영모, 안전마스크 등 지정 장비 착용이 필요합니다.</li>
-    <li>음주 시, 고열 · 감염성 질환 보유 시, 피부 상처가 있는 경우 입수하지 마십시오.</li>
-    <li>수중 강사의 지시 없이 단독 프로그램 변경, 잠수, 과격한 행동(장난)을 금지합니다.</li>
-  </ul>
-
-  <h2 class="sec">3. 보호자 동반 기준 (아동 회원)</h2>
-  <ul>
-    <li>만 7세 미만: 보호자 동반 수업 (수중 동반 또는 대기실)</li>
-    <li>만 7세 이상: 대기실 대기 가능</li>
-  </ul>
-
-  <div class="warn">
-    <b>⚠️ 책임 제한 사항</b><br/>
-    안전수칙을 준수하지 않은 결과 발생한 사고에 대한 책임은 회원(보호자)에게 있으며, 센터는 통상적 안전관리 의무에 한하여 책임을 부담합니다.
-  </div>
-
-  <div class="consent-item">
-    <div class="head"><span class="box">${check(fd.agree_safety)}</span> 본인은 상기 안전 · 입수 관련 사항을 이해하였으며, 이에 동의합니다.</div>
-  </div>
-
-  ${signBlock("회원(보호자)")}
-  ${pageFooter}
-</div>
-
-<!-- ================== PAGE 4: 수중재활 안전 · 응급처치 동의서 ================== -->
-<div class="page">
-  ${pageHeader(4, "수중재활 안전 · 응급처치 동의서")}
-  <h1 class="doc-title">수중재활 안전 및 응급처치 동의서</h1>
-
-  <h2 class="sec">1. 기저질환 · 복용 약물 · 알레르기 기재</h2>
-  <table class="info">
-    <tr><th>기저질환</th><td>${fd.health_note || "없음"}</td></tr>
-    <tr><th>복용 약물</th><td>${fd.medications || "없음"}</td></tr>
-    <tr><th>알레르기</th><td>${fd.allergies || "없음"}</td></tr>
-    <tr><th>응급 연락처</th><td>${fd.emergency_contact || "-"} (${fd.emergency_relation || "-"})</td></tr>
-  </table>
-
-  <h2 class="sec">2. 수중재활 본인 위험 인지</h2>
-  <ul>
-    <li>수중 환경은 저산소증, 어지럼증, 하지 피로감, 혼미, 익사 등의 상황이 발생할 수 있습니다.</li>
-    <li>심혈관 질환, 공황장애, 간질, 임산 예정자, 최근 수술력 보유자는 사전 고지 및 의사 소견 서를 제출해 주십시오.</li>
-    <li>강사의 감시 하에도 돌발 상황은 발생할 수 있으며, 보호자는 이를 인지하고 동의합니다.</li>
-  </ul>
-
-  <h2 class="sec">3. 응급처치 및 이송 동의</h2>
-  <p>응급상황 발생 시 센터는 아래와 같은 표준 응급처치를 진행합니다.</p>
-  <ul>
-    <li>강사 · 직원에 의한 1차 응급처치 (심폐소생술 CPR, 기도 확보, 충분한 보온 등)</li>
-    <li>119 신고 및 인근 응급의료센터로의 이송 (증상에 따라 자가 이송 또는 구급차 호출)</li>
-    <li>보호자 즉시 통지 및 상황 실시간 공유</li>
-  </ul>
-
-  <div class="risk">
-    <b>🚨 응급처치 이송 동의</b><br/>
-    응급 상황이 발생하여 보호자와의 즉시 연락이 어려울 경우, 센터가 임의로 구급차를 호출하여 응급의료센터로 이송하는 것에 동의합니다. 발생하는 응급이송 비용은 회원(보호자) 부담을 원칙으로 합니다.
-  </div>
-
-  <div class="consent-item">
-    <div class="head"><span class="box">${check(fd.agree_aqua_risk)}</span> 본인은 수중재활의 위험을 인지하고 이에 동의합니다.</div>
-  </div>
-  <div class="consent-item">
-    <div class="head"><span class="box">${check(fd.agree_emergency)}</span> 응급상황 발생 시 센터의 응급처치 및 구급차 이송 방침에 동의합니다.</div>
-  </div>
-
-  ${signBlock("회원(보호자)")}
-  ${pageFooter}
-</div>
-
-</body></html>`;
+  function handlePrint(){
+    const w=window.open('', '_blank', 'width=900,height=1100');if(!w)return alert('팝업 차단을 해제해주세요.');
+    w.document.write(renderContractHtmlForStorage(editing));w.document.close();w.focus();
+    const imgs=Array.from(w.document.images);void Promise.all(imgs.map(img=>img.decode().catch(()=>{}))).then(()=>w.print());
   }
-
-  // v3.20.22: 계약서를 자체 완결형 HTML 문서로 렌더링 (Storage 저장용)
-  function renderContractHtmlForStorage(ed: any): string {
-    const fd = ed?.form_data || {};
-    const title = ed?.title || typeLabel(ed?.contract_type);
-    // v3.20.30: 대상자 + form_data 자동 치환 적용
-    const filledBody = applyTemplateVars(ed?.body || "", ed);
-    const bodyHtml = filledBody.replace(/</g, "&lt;").replace(/\n/g, "<br/>");
-    // v3.20.31: 서명 이미지 - inline-block, height:35px 수준으로 정돈 (인) 오른쪽 깔끔하게 정렬
-    const signImg = ed?.signature
-      ? `<img class="sign-inline" src="${ed.signature}" alt="sign"/>`
-      : "";
-    const sealHtml = ed?.counter_signature === "seal"
-      ? `<img class="seal-inline" src="/center_seal.png" alt="seal"/>`
-      : "";
-    return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"/>
-<title>${title}</title>
-<link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/variable/pretendardvariable.css" rel="stylesheet"/>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Nanum+Gothic:wght@400;700;800&display=swap" rel="stylesheet"/>
-<style>
-  /* v3.20.30: A4 1페이지 완전 압축 + 서명란 오버레이 (인) 자리 고정 */
-  @page { size: A4; margin: 6mm 8mm; }
-  * { box-sizing: border-box; }
-  body {
-    font-family: 'Pretendard Variable', Pretendard, 'Noto Sans KR', 'Nanum Gothic', sans-serif;
-    font-size: 8.5pt; line-height: 1.3; color: #111;
-    margin: 0; padding: 0; word-break: keep-all;
-    letter-spacing: -0.03em;
-  }
-  h1 { text-align: center; font-size: 13pt; border-bottom: 1.5px solid #0284c7; padding-bottom: 2px; margin: 0 0 2mm 0; font-weight: 700; line-height: 1.15; }
-  h2 { font-size: 9.5pt; margin: 2px 0 1px 0; padding: 0; line-height: 1.2; }
-  h3 { font-size: 9pt; margin: 2px 0 1px 0; padding: 0; }
-  .meta { display: flex; justify-content: space-between; font-size: 7.5pt; color: #475569; margin-bottom: 1.5mm; }
-  .body { white-space: pre-wrap; letter-spacing: -0.03em; font-size: 8.5pt; line-height: 1.3; }
-  .body p, .body div, .body li, .body ul, .body ol {
-    margin: 0; margin-bottom: 1px; padding: 0; line-height: 1.3;
-  }
-  .body br { line-height: 1; }
-  .sign {
-    display: flex; justify-content: space-around;
-    margin-top: 2.5mm; padding: 3px 4px;
-    border-top: 1px solid #cbd5e1;
-    page-break-inside: avoid !important; break-inside: avoid !important;
-  }
-  .sign-box {
-    text-align: center; font-size: 8pt; line-height: 1.25; padding: 3px 5px;
-    position: relative;
-  }
-  /* v3.20.31: 서명 inline-block 레이아웃 - (인) 오른쪽 자리에 자연스럽게 정렬 */
-  .sign-name-line {
-    display: inline-flex; align-items: center; gap: 4px;
-    line-height: 1; white-space: nowrap;
-  }
-  .sign-in-text { color: #94a3b8; font-size: 7.5pt; }
-  .sign-inline {
-    display: inline-block; vertical-align: middle;
-    height: 35px; max-width: 24mm;
-    object-fit: contain; mix-blend-mode: multiply;
-    margin-left: 2px;
-  }
-  .seal-inline {
-    display: inline-block; vertical-align: middle;
-    height: 14mm; width: 14mm;
-    object-fit: contain; margin-left: 2px;
-  }
-  .footer { text-align: right; font-size: 7pt; color: #64748b; margin-top: 1.5mm; }
-  @media print { .no-print { display: none !important; } }
-</style></head><body>
-<h1>${title}</h1>
-<div class="meta"><span>대상: <b>${ed.subject_name || "-"}</b></span><span>계약일: <b>${ed.contract_date}</b></span><span>자동연장: <b>${ed.auto_renew !== false ? "O (" + (ed.renew_period_months || 12) + "개월 단위)" : "X"}</b></span></div>
-<div class="body">${bodyHtml}</div>
-<div class="sign">
-  <div class="sign-box">
-    <div>${ed?.subject_kind === "staff" ? "근로자" : "회원(보호자)"}: <span class="sign-name-line"><b>${ed?.subject_name || "-"}</b><span class="sign-in-text">(인/서명)</span>${signImg}</span></div>
-    <div>연락처: ${fd?.worker_phone || fd?.phone || "-"}</div>
-  </div>
-  <div class="sign-box">
-    <div>사업자: <b>${fd?.employer_name || "위례아쿠수중운동센터"}</b></div>
-    <div>대표자: <span class="sign-name-line"><b>${fd?.employer_ceo || "하유정"}</b><span class="sign-in-text">(인)</span>${sealHtml}</span></div>
-  </div>
-</div>
-<div class="footer">생성일: ${new Date().toISOString().slice(0,10)} · 위례아쿠수중운동센터 · 사업자등록번호 680-04-03475</div>
-</body></html>`;
-  }
-
-  // v3.20.22: PDF Storage 자동 업로드 (HTML 스냅샷 → 서명 완료 시 호출)
-  async function generateAndUploadPdf(contractId: string) {
-    try {
-      // 계약서 HTML 스냅샷을 base64 PDF 로 변환하려면 외부 툴이 필요.
-      // 이단계에서는 계약서 HTML 본문을 .html 로 저장 (Storage 버킷 documents)
-      const html = renderContractHtmlForStorage(editing);
-      const blob = new Blob([html], { type: "text/html; charset=utf-8" });
-      const safeName = (editing.subject_name || "contract").replace(/[^a-zA-Z0-9가-힣._-]/g, "_");
-      const typeLabelText = typeLabel(editing.contract_type).replace(/^[^ ]+ /, "");
-      const filePath = `contracts/${contractId}/${safeName}_${typeLabelText}_${editing.contract_date}_${Date.now()}.html`;
-
-      const { error: upErr } = await supabase.storage.from("documents")
-        .upload(filePath, blob, { upsert: true, contentType: "text/html; charset=utf-8" });
-      if (upErr) throw upErr;
-
-      const { data: signed } = await supabase.storage.from("documents").createSignedUrl(filePath, 60 * 60 * 24 * 365);
-
-      await supabase.from("contracts").update({
-        pdf_storage_path: filePath,
-        pdf_public_url: signed?.signedUrl || null,
-        pdf_generated_at: new Date().toISOString(),
-      }).eq("id", contractId);
-
-      return { path: filePath, url: signed?.signedUrl };
-    } catch (e: any) {
-      console.warn("generateAndUploadPdf failed:", e);
-      return null;
-    }
+  function renderContractHtmlForStorage(ed:any){
+    const esc=(v:any)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]||c));
+    const sig=(v:any)=>typeof v==='string'&&/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(v)?'<img alt="서명" src="'+v+'">':v==='seal'?'<img alt="기존 센터 직인" src="'+location.origin+'/center_seal.png">':'<span>미서명</span>';
+    const signed=ed.status==='signed'||(ed.signature&&ed.counter_signature&&ed._signatureKey===documentKey(ed));
+    const signer=ed.form_data?.guardian||ed.form_data?.guardian_name||ed.subject_name;
+    return `<!doctype html><html lang="ko"><meta charset="utf-8"><title>${esc(ed.title)}</title><style>@page{size:A4;margin:15mm}body{color:#172334;font:11pt/1.65 system-ui,sans-serif;margin:0}header{border-bottom:2px solid #0e4a51;padding-bottom:8pt;margin-bottom:14pt}h1{font-size:20pt;margin:0}article{white-space:pre-wrap;overflow-wrap:anywhere;word-break:keep-all}section{display:flex;gap:12pt;margin-top:18pt;break-inside:avoid}section div{width:50%;border:1px solid #bec8cc;padding:10pt}img{display:block;max-width:100%;height:48pt;object-fit:contain}</style><body><header><h1>${esc(ed.title||typeLabel(ed.contract_type))}</h1><span>${esc(ed.subject_name)} · ${esc(ed.contract_date)} · ${signed?'서명 문서':'미서명 초안'}</span></header><article>${esc(resolvedBody(ed))}</article><section><div>${ed.subject_kind==='staff'?'직원':'회원·법정대리인'}: ${esc(signer)}${sig(ed.signature)}</div><div>센터: ${esc(ed.form_data?.employer_name||'위례아쿠수중운동센터')}${sig(ed.counter_signature)}</div></section></body></html>`;
   }
 
   return (
@@ -1276,10 +775,7 @@ function ContractsPage() {
           <h1 className="text-2xl md:text-3xl font-bold text-aqu-900 flex items-center gap-2">
             <FileSignature className="w-7 h-7 text-emerald-600" /> 계약서 관리
           </h1>
-          {/* ✅ v3.61.0: 서식 직접 작성 제거 — 아래 링크 패널로 전자서명 진행 */}
-          <div className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-            💡 아래 <b>전자서명 링크 보내기</b>에서 계약을 진행하세요
-          </div>
+          <p className="text-sm text-slate-600">서식을 선택하고 센터 기기에서 직접 서명하세요.</p>
         </div>
 
         {/* KPI */}
@@ -1290,110 +786,11 @@ function ContractsPage() {
           <KPI label="이번달"     val={stats.thisMonth} icon="📅" color="text-emerald-700" />
         </div>
 
-        {/* ✅ v3.62.0: 전자서명 링크 보내기 — 검색으로 대상 선택 (드롭다운 제거) */}
-        <div className="no-print bg-blue-50/70 border border-blue-100 rounded-2xl p-4 mb-4">
-          <div className="flex items-center gap-2 mb-3">
-            <Link2 className="w-4 h-4 text-blue-600" />
-            <span className="text-sm font-bold text-slate-800">전자서명 링크 보내기</span>
-            <span className="text-[11px] text-slate-500">이름을 검색해 클릭하면 정보가 자동 입력된 링크가 만들어집니다</span>
-          </div>
-          <div className="grid md:grid-cols-2 gap-3">
-            {/* 👥 회원용 */}
-            <div className="bg-white rounded-xl border border-purple-100 p-3">
-              <div className="text-xs font-bold text-purple-700 mb-2">👥 회원용 계약서</div>
-              {signMemberId ? (() => {
-                const m = members.find((x: any) => x.id === signMemberId);
-                const cf = m?.extra?.consult_form || {};
-                const auto = m ? [m.name, m.phone || cf.phone, m.birth || cf.birth, m.address || cf.address, (m.guardian_name || cf.guardian_name) && `보호자 ${m.guardian_name || cf.guardian_name}`].filter(Boolean) : [];
-                return (
-                  <div className="mb-2 flex items-center justify-between gap-2 bg-purple-50 border border-purple-200 rounded-lg px-2.5 py-2">
-                    <div className="text-[11px] leading-relaxed text-purple-800">
-                      <b>{m?.name || "선택됨"}</b>
-                      <div className="text-[10px] text-purple-600">✨ 자동 입력: {auto.slice(1).join(" · ") || "성명만 입력됨"}</div>
-                    </div>
-                    <button onClick={() => { setSignMemberId(""); setSignMemberQ(""); }} className="shrink-0 text-purple-400 hover:text-purple-700"><X className="w-4 h-4" /></button>
-                  </div>
-                );
-              })() : (
-                <>
-                  <input value={signMemberQ} onChange={e => setSignMemberQ(e.target.value)} placeholder="🔍 회원 이름·연락처 검색 (미선택 시 직접 입력 링크)"
-                    className="w-full mb-1.5 border border-purple-200 rounded-lg px-2.5 py-2 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-purple-400" />
-                  {signMemberQ.trim() && (
-                    <div className="mb-2 max-h-44 overflow-y-auto border border-purple-100 rounded-lg divide-y divide-purple-50 bg-white">
-                      {members.filter((m: any) => {
-                        const q = signMemberQ.trim(); const qd = q.replace(/-/g, "");
-                        return (m.name || "").includes(q) || (m.phone || "").replace(/-/g, "").includes(qd);
-                      }).slice(0, 8).map((m: any) => (
-                        <button key={m.id} onClick={() => { setSignMemberId(m.id); setSignMemberQ(""); }}
-                          className="w-full text-left px-2.5 py-1.5 text-xs hover:bg-purple-50 flex items-center justify-between">
-                          <span className="font-semibold text-slate-800">{m.name}{m._badge ? <span className="ml-1 text-[10px] text-purple-500">({m._badge})</span> : null}</span>
-                          <span className="text-[10px] text-slate-400">{m.phone || ""}</span>
-                        </button>
-                      ))}
-                      {members.filter((m: any) => { const q = signMemberQ.trim(); const qd = q.replace(/-/g, ""); return (m.name || "").includes(q) || (m.phone || "").replace(/-/g, "").includes(qd); }).length === 0 && (
-                        <div className="px-2.5 py-2 text-[11px] text-slate-400">검색 결과가 없습니다</div>
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-              <div className="flex flex-wrap gap-1.5">
-                {CONTRACT_TYPES.filter(t => t.cat === "member").map(t => (
-                  <button key={t.v}
-                    onClick={() => {
-                      const target = signMemberId ? { kind: "member" as const, id: signMemberId, name: members.find((m: any) => m.id === signMemberId)?.name || "" } : undefined;
-                      copySignLink(t.v, target);
-                    }}
-                    className={`text-xs px-3 py-1.5 rounded-full border bg-white hover:shadow-sm transition-all ${t.color}`}>
-                    🔗 {t.l.replace(/^[^ ]+ /, "")}
-                  </button>
-                ))}
-              </div>
-            </div>
-            {/* 👨‍💼 직원용 */}
-            <div className="bg-white rounded-xl border border-blue-100 p-3">
-              <div className="text-xs font-bold text-blue-700 mb-2">👨‍💼 직원용 계약서</div>
-              {signStaffId ? (
-                <div className="mb-2 flex items-center justify-between gap-2 bg-blue-50 border border-blue-200 rounded-lg px-2.5 py-2">
-                  <div className="text-[11px] text-blue-800"><b>{staffList.find((s: any) => s.id === signStaffId)?.name || "선택됨"}</b><span className="text-[10px] text-blue-500 ml-1">✨ 정보 자동 입력</span></div>
-                  <button onClick={() => { setSignStaffId(""); setSignStaffQ(""); }} className="shrink-0 text-blue-400 hover:text-blue-700"><X className="w-4 h-4" /></button>
-                </div>
-              ) : (
-                <>
-                  <input value={signStaffQ} onChange={e => setSignStaffQ(e.target.value)} placeholder="🔍 직원 이름 검색 (미선택 시 직접 입력 링크)"
-                    className="w-full mb-1.5 border border-blue-200 rounded-lg px-2.5 py-2 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-blue-400" />
-                  {signStaffQ.trim() && (
-                    <div className="mb-2 max-h-44 overflow-y-auto border border-blue-100 rounded-lg divide-y divide-blue-50 bg-white">
-                      {staffList.filter((s: any) => (s.name || "").includes(signStaffQ.trim())).slice(0, 8).map((s: any) => (
-                        <button key={s.id} onClick={() => { setSignStaffId(s.id); setSignStaffQ(""); }}
-                          className="w-full text-left px-2.5 py-1.5 text-xs hover:bg-blue-50 flex items-center justify-between">
-                          <span className="font-semibold text-slate-800">{s.name}</span>
-                          <span className="text-[10px] text-slate-400">{s.role || ""}</span>
-                        </button>
-                      ))}
-                      {staffList.filter((s: any) => (s.name || "").includes(signStaffQ.trim())).length === 0 && (
-                        <div className="px-2.5 py-2 text-[11px] text-slate-400">검색 결과가 없습니다</div>
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-              <div className="flex flex-wrap gap-1.5">
-                {CONTRACT_TYPES.filter(t => t.cat === "staff").map(t => (
-                  <button key={t.v}
-                    onClick={() => {
-                      const target = signStaffId ? { kind: "staff" as const, id: signStaffId, name: staffList.find((s: any) => s.id === signStaffId)?.name || "" } : undefined;
-                      copySignLink(t.v, target);
-                    }}
-                    className={`text-xs px-3 py-1.5 rounded-full border bg-white hover:shadow-sm transition-all ${t.color}`}>
-                    🔗 {t.l.replace(/^[^ ]+ /, "")}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-
+        {loadError&&<p role="alert" className="rounded border p-2">{loadError}</p>}
+        <section className="no-print grid grid-cols-2 gap-2 mb-4" aria-label="새 계약서 서식">
+          {ACTIVE_CONTRACT_TYPES.map(t=><button key={t.v} type="button" disabled={loading||!!loadError} onClick={()=>openNewByType(t.v,t.cat as 'staff'|'member','','')} className="rounded-xl border bg-white px-4 py-3 text-left font-semibold">{t.l} 작성</button>)}
+        </section>
+        <p className="mb-3 text-xs text-slate-500">기존 서명 문서와 종료된 서식은 이력으로 보존합니다.</p>
         {/* 필터 */}
         <div className="bg-white rounded-xl border border-emerald-100 p-3 mb-4 flex flex-wrap items-center gap-2">
           {(["all","staff","member","other"] as const).map(c => (
@@ -1512,15 +909,12 @@ function ContractsPage() {
                           ];
                         }
                       }
-                      console.log("[v3.39.3] 계약서 재오픈:", c.id, "form_data 정규화 완료", safe.form_data);
-                      setEditing(safe);
+                      const viewOnly=c.status==='signed'||!ACTIVE_CONTRACT_TYPES.some(t=>t.v===c.contract_type)||c.form_data?.template_revision!==CONTRACT_REVISION;
+                      setEditing({...safe,_branch:getActiveBranchId(),_viewOnly:viewOnly,_view:viewOnly?'preview':'edit'});
                     }} className="text-xs text-emerald-600 hover:text-emerald-800 mr-2">보기/편집</button>
-                    <button onClick={() => copySignLink(c.contract_type)} className="text-xs text-blue-500 hover:text-blue-700 mr-2" title="전자서명 링크 복사">
-                      <Link2 className="w-3.5 h-3.5 inline" /> 링크
-                    </button>
-                    <button onClick={() => del(c)} className="text-red-400 hover:text-red-600" title="삭제">
+                    {c.status==="draft"&&c.form_data?.template_revision===CONTRACT_REVISION&&<button onClick={() => del(c)} className="text-red-400 hover:text-red-600" title="삭제">
                       <Trash2 className="w-3.5 h-3.5 inline" />
-                    </button>
+                    </button>}
                   </td>
                 </tr>
               ))}
@@ -1548,25 +942,26 @@ function ContractsPage() {
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+            <fieldset disabled={editing._viewOnly} className="min-w-0 flex-1 overflow-y-auto p-4 space-y-3">
               <div className="no-print grid grid-cols-2 gap-2">
                 <label className="text-xs">
                   <span className="text-gray-600 font-semibold">유형 *</span>
                   <select value={editing.contract_type}
                     onChange={e => {
                       const newType = e.target.value;
+                      if(!editing.id){openNewByType(newType,editing.subject_kind,editing.subject_id,editing.subject_name);return;}
                       const useTemplate = !editing.id && (!editing.body || Object.values(TEMPLATES).includes(editing.body));
                       setEditing({ ...editing, contract_type: newType, body: useTemplate && TEMPLATES[newType] ? TEMPLATES[newType] : editing.body });
                     }}
                     className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm">
-                    {CONTRACT_TYPES.map(t => (
+                    {(editing._viewOnly?CONTRACT_TYPES.filter(t=>t.v===editing.contract_type):ACTIVE_CONTRACT_TYPES.filter(t=>t.cat===editing.subject_kind)).map(t => (
                       <option key={t.v} value={t.v}>{t.l}</option>
                     ))}
                   </select>
                 </label>
                 <label className="text-xs">
                   <span className="text-gray-600 font-semibold">상태</span>
-                  <select value={editing.status}
+                  <select disabled value={editing.status}
                     onChange={e => setEditing({ ...editing, status: e.target.value })}
                     className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm">
                     <option value="draft">📝 초안</option>
@@ -1671,48 +1066,6 @@ function ContractsPage() {
                 </label>
               </div>
 
-              {/* v3.20.22: 자동연장 UI */}
-              <div className="no-print border-2 border-green-100 rounded-lg p-3 bg-green-50/40">
-                <label className="flex items-center gap-2 text-sm cursor-pointer">
-                  <input type="checkbox" checked={editing.auto_renew !== false}
-                    onChange={e => setEditing({ ...editing, auto_renew: e.target.checked })}
-                    className="w-4 h-4" />
-                  <span className="font-bold text-green-800">🔄 자동연장 (해지 전까지 계속 연장)</span>
-                </label>
-                {editing.auto_renew !== false && (
-                  <div className="grid grid-cols-2 gap-2 mt-2">
-                    <label className="text-xs">
-                      <span className="text-gray-600 font-semibold">연장 주기 (개월)</span>
-                      <input type="number" value={editing.renew_period_months || 12} min={1} max={60}
-                        onChange={e => setEditing({ ...editing, renew_period_months: Number(e.target.value) })}
-                        className="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded text-sm" />
-                    </label>
-                    <div className="text-xs text-green-700 flex items-end">
-                      💡 종료일 도달 시 자동으로 {editing.renew_period_months || 12}개월 연장됩니다.
-                    </div>
-                  </div>
-                )}
-                {editing.id && editing.auto_renew !== false && (
-                  <button type="button" onClick={() => {
-                    const reason = prompt("해지 사유를 입력하세요 (필수)");
-                    if (!reason) return;
-                    setEditing({ ...editing, auto_renew: false,
-                      terminated_at: new Date().toISOString(),
-                      termination_reason: reason,
-                      status: "terminated",
-                    });
-                    alert("✅ 해지 처리되었습니다. 저장 버튼을 눌러 확정해 주세요.");
-                  }} className="mt-2 text-xs px-3 py-1.5 bg-red-100 text-red-700 rounded hover:bg-red-200">
-                    🗑️ 계약 해지
-                  </button>
-                )}
-                {editing.terminated_at && (
-                  <div className="mt-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded p-2">
-                    ⛔ 해지일: {new Date(editing.terminated_at).toLocaleDateString()} · 사유: {editing.termination_reason || "-"}
-                  </div>
-                )}
-              </div>
-
               {/* 인쇄용 헤더 */}
               <div className="print-only mb-3 text-center">
                 <div className="text-xl font-bold mb-1">{editing.title}</div>
@@ -1721,129 +1074,9 @@ function ContractsPage() {
               </div>
 
               {/* ✅ v3.20.15: 상담신청서처럼 필드별 입력폼 (근로계약서) */}
-              {editing.contract_type === "employment" && editing.form_data && (
-                <div className="no-print border-2 border-blue-100 rounded-lg p-3 bg-blue-50/30 space-y-2">
-                  <div className="text-xs font-bold text-blue-800 mb-2">📝 근로계약서 필드 입력</div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                    <label className="text-xs">
-                      <span className="text-gray-600 font-semibold">근무장소</span>
-                      <input type="text" value={editing.form_data.workplace || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, workplace: e.target.value } })}
-                        className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm" />
-                    </label>
-                    <label className="text-xs">
-                      <span className="text-gray-600 font-semibold">연락처 (근로자)</span>
-                      <input type="tel" value={editing.form_data.worker_phone || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, worker_phone: e.target.value } })}
-                        placeholder="010-0000-0000"
-                        className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm" />
-                    </label>
-                  </div>
-                  <label className="text-xs block">
-                    <span className="text-gray-600 font-semibold">업무의 내용</span>
-                    <textarea value={editing.form_data.duty || ""} rows={2}
-                      onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, duty: e.target.value } })}
-                      className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm" />
-                  </label>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                    <label className="text-xs">
-                      <span className="text-gray-600 font-semibold">평일 근무시간</span>
-                      <input type="text" value={editing.form_data.weekday_hours || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, weekday_hours: e.target.value } })}
-                        className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm" />
-                    </label>
-                    <label className="text-xs">
-                      <span className="text-gray-600 font-semibold">토요일 근무시간</span>
-                      <input type="text" value={editing.form_data.saturday_hours || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, saturday_hours: e.target.value } })}
-                        className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm" />
-                    </label>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <label className="text-xs">
-                      <span className="text-gray-600 font-semibold">월급 (원)</span>
-                      <input type="number" value={editing.form_data.base_salary || 0} step={100000}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, base_salary: Number(e.target.value) } })}
-                        className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm text-right" />
-                    </label>
-                    <label className="text-xs">
-                      <span className="text-gray-600 font-semibold">식대 (원)</span>
-                      <input type="number" value={editing.form_data.meal_allowance || 0} step={10000}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, meal_allowance: Number(e.target.value) } })}
-                        className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm text-right" />
-                    </label>
-                    <label className="text-xs">
-                      <span className="text-gray-600 font-semibold">교통비 (원)</span>
-                      <input type="number" value={editing.form_data.transport_allowance || 0} step={10000}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, transport_allowance: Number(e.target.value) } })}
-                        className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm text-right" />
-                    </label>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="text-xs">
-                      <span className="text-gray-600 font-semibold">지급일 (매월)</span>
-                      <input type="number" value={editing.form_data.pay_day || 15} min={1} max={31}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, pay_day: Number(e.target.value) } })}
-                        className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm" />
-                    </label>
-                    <label className="text-xs">
-                      <span className="text-gray-600 font-semibold">지급 방법</span>
-                      <input type="text" value={editing.form_data.pay_method || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, pay_method: e.target.value } })}
-                        className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm" />
-                    </label>
-                  </div>
-                  <div className="flex flex-wrap gap-3 pt-1 text-xs">
-                    <label className="flex items-center gap-1">
-                      <input type="checkbox" checked={!!editing.form_data.insurance_employment}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, insurance_employment: e.target.checked } })} />
-                      고용보험
-                    </label>
-                    <label className="flex items-center gap-1">
-                      <input type="checkbox" checked={!!editing.form_data.insurance_industrial}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, insurance_industrial: e.target.checked } })} />
-                      산재보험
-                    </label>
-                    <label className="flex items-center gap-1">
-                      <input type="checkbox" checked={!!editing.form_data.insurance_pension}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, insurance_pension: e.target.checked } })} />
-                      국민연금
-                    </label>
-                    <label className="flex items-center gap-1">
-                      <input type="checkbox" checked={!!editing.form_data.insurance_health}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, insurance_health: e.target.checked } })} />
-                      건강보험
-                    </label>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="text-xs">
-                      <span className="text-gray-600 font-semibold">사업체명</span>
-                      <input type="text" value={editing.form_data.employer_name || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, employer_name: e.target.value } })}
-                        className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm" />
-                    </label>
-                    <label className="text-xs">
-                      <span className="text-gray-600 font-semibold">대표자</span>
-                      <input type="text" value={editing.form_data.employer_ceo || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, employer_ceo: e.target.value } })}
-                        className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm" />
-                    </label>
-                  </div>
-                  <button type="button" onClick={() => {
-                    const fd = editing.form_data;
-                    const filled = (TEMPLATES.employment || "")
-                      .replace(/\{\{name\}\}/g, editing.subject_name || "")
-                      .replace(/\{\{start_date\}\}/g, editing.start_date || editing.contract_date || "")
-                      .replace(/\{\{base_salary\}\}/g, Number(fd.base_salary || 0).toLocaleString())
-                      .replace(/\{\{phone\}\}/g, fd.worker_phone || "")
-                      .replace(/\{\{contract_date\}\}/g, editing.contract_date || "");
-                    setEditing({ ...editing, body: filled });
-                    alert("✅ 필드 값이 계약서 본문에 반영되었습니다. 아래 본문을 확인 후 필요시 추가 편집하세요.");
-                  }} className="w-full py-2 bg-blue-500 text-white rounded-lg text-xs hover:bg-blue-600 font-semibold">
-                    🔄 필드 값 계약서 본문에 적용
-                  </button>
-                </div>
-              )}
+              {(editing.contract_type.startsWith('employment')||editing.contract_type==='staff_privacy')&&<div className="no-print grid grid-cols-2 gap-2 rounded-xl border p-3">
+                {(editing.contract_type==='staff_privacy'? [['staff_role','소속·직책']]:[['workplace','근무장소'],['duty','업무'],...(editing.contract_type==='employment_daily'?[['work_days_hours','근무일과 시작·종료 시각'],['daily_hours','일 소정근로시간'],['break_time','휴게 시작·종료'],['wage_terms','시급 또는 일급과 금액']]:[['weekday_hours','근무일별 시작·종료 및 휴게'],['saturday_hours','토요일 근무 또는 휴무'],['base_salary','월 기본급(원)'],['meal_allowance','식대(원)']]),['leave_terms','유급휴일·연차유급휴가'],['pay_day','지급일·임금 계산기간'],['pay_method','지급방법'],['insurance_terms','사회보험 적용'],['employer_name','사업주 상호'],['employer_ceo','대표자'],['worker_phone','근로자 연락처']]).map(([k,label])=><label key={k} className="text-xs">{label}<input className="block w-full rounded border px-2 py-2" value={editing.form_data?.[k]??''} onChange={e=>setEditing({...editing,form_data:{...editing.form_data,[k]:e.target.value}})}/></label>)}
+              </div>}
 
               {/* v3.20.21: NDA 비밀유지서약서 자동 폼 */}
               {editing.contract_type === "nda" && editing.form_data && (
@@ -2511,47 +1744,6 @@ function ContractsPage() {
                     placeholder="계약서 본문을 입력하세요..." />
 
                   {/* ✨ v3.34.0: 본문 최하단 동의 체크박스 (통합 계약서 전용) */}
-                  {editing.contract_type === "member_unified" && editing.form_data && (
-                    <div className="mt-4 aqu-card bg-gradient-to-br from-emerald-50 via-white to-teal-50 border-2 border-emerald-300 rounded-2xl p-4 shadow-md">
-                      <div className="flex items-center gap-2 mb-3 pb-2 border-b-2 border-emerald-200">
-                        <span className="text-xl">📝</span>
-                        <div>
-                          <div className="font-bold text-emerald-900 text-sm">3단계 · 최종 동의 및 서명</div>
-                          <div className="text-[10px] text-emerald-700">상기 4페이지 본문을 정독하셨다면, 아래 동의 항목을 체크해 주세요</div>
-                        </div>
-                      </div>
-                      <div className="bg-white border-2 border-emerald-200 rounded-xl p-3">
-                        <div className="text-xs font-bold text-emerald-800 mb-2">✅ 4페이지 동의 항목 (서명 전 체크)</div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 text-xs">
-                          {[
-                            { k: "agree_contract", label: "Page 1 · 이용계약 전체 조항 동의 (필수)", required: true },
-                            { k: "agree_privacy_required", label: "Page 2 · 개인정보 수집·이용 (필수)", required: true },
-                            { k: "agree_privacy_optional", label: "Page 2 · 사진·영상 홍보 사용 (선택)", required: false },
-                            { k: "agree_safety", label: "Page 3 · 안전·입수 관련 사항 동의 (필수)", required: true },
-                            { k: "agree_aqua_risk", label: "Page 4 · 수중재활 위험 인지 (필수)", required: true },
-                            { k: "agree_emergency", label: "Page 4 · 응급처치 및 구급차 이송 동의 (필수)", required: true },
-                          ].map(({ k, label, required }) => (
-                            <label key={k} className={`flex items-start gap-1.5 cursor-pointer rounded-lg px-2 py-1.5 border transition ${
-                              editing.form_data[k]
-                                ? "bg-emerald-100 border-emerald-400"
-                                : required
-                                  ? "bg-rose-50 border-rose-200 hover:bg-rose-100"
-                                  : "bg-slate-50 border-slate-200 hover:bg-slate-100"
-                            }`}>
-                              <input type="checkbox" checked={!!editing.form_data[k]}
-                                onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, [k]: e.target.checked } })}
-                                className="w-4 h-4 accent-emerald-600 mt-0.5" />
-                              <span className="text-slate-800">{label}</span>
-                            </label>
-                          ))}
-                        </div>
-                        <div className="mt-3 pt-2 border-t border-emerald-100 text-[11px] text-emerald-700 flex items-center gap-2">
-                          <span>🔏</span>
-                          <span>필수 5항목 모두 체크 시 서명 및 저장이 활성화됩니다.</span>
-                        </div>
-                      </div>
-                    </div>
-                  )}
                 </>
               ) : (
                 /* ✅ v3.20.18: 실계약서 A4 종이 스타일 + 서명·직인 실시간 반영 */
@@ -2562,7 +1754,7 @@ function ContractsPage() {
                     <div className="text-[10px] text-gray-500 mt-1">위례아쿠수중운동센터 · 계약일 {editing.contract_date}</div>
                   </div>
                   {/* v3.20.30: 대상자 + form_data 실시간 100% 치환 */}
-                  <div className="whitespace-pre-wrap">{applyTemplateVars(editing?.body || "", editing)}</div>
+                  <div className="whitespace-pre-wrap">{resolvedBody(editing)}</div>
 
                   {/* v3.20.31: 서명·직인 - inline-flex 레이아웃으로 (인) 오른쪽에 깔끔정렬 */}
                   <div className="contract-sign-area grid grid-cols-2 gap-4 mt-6 pt-3 border-t border-gray-200">
@@ -2590,6 +1782,7 @@ function ContractsPage() {
                       <div style={{ display: "inline-flex", alignItems: "center", gap: 4, lineHeight: 1, whiteSpace: "nowrap" }}>
                         <span className="text-[13px] font-semibold text-gray-800">하유정</span>
                         <span className="text-[11px] text-gray-400">(인)</span>
+                        {editing?.counter_signature?.startsWith("data:image/png;base64,")&&<img alt="센터 서명" src={editing.counter_signature} className="max-h-14"/>}
                         {editing?.counter_signature === "seal" && (
                           <span style={{ display: "inline-block", verticalAlign: "middle", marginLeft: 2 }}>
                             <CenterSeal size={48} />
@@ -2671,7 +1864,8 @@ function ContractsPage() {
                     { key: "agree_general", label: "본 계약(서약) 내용을 충분히 이해하고 <b>동의합니다</b>.", required: true },
                   ],
                 };
-                const consents = CONTRACT_CONSENTS[editing.contract_type] || null;
+                const safeChecks=CONTRACT_CHECKS[editing.contract_type];
+                const consents = safeChecks?.map(x=>({...x,required:true})) || CONTRACT_CONSENTS[editing.contract_type] || null;
                 if (!consents || consents.length === 0) return null;
                 const isMember = editing.subject_kind === "member";
                 const toneCls  = isMember
@@ -2705,50 +1899,15 @@ function ContractsPage() {
                 </label>
               </div>
 
-              {/* ✅ v3.20.17: 서명·직인 좀 더 컴팩트하게 좌우 배치 (글자 안 잘리게) */}
-              {/* v3.20.31: 서명 패드 + 직인 체크박스 입력 영역 - 전체 no-print 처리 (인쇄/PDF 완전 제외) */}
-              <div className="no-print grid grid-cols-2 gap-2 mt-4" data-noprint="true">
-                {/* 좌: 근로자/회원 서명 입력 */}
-                <div className="border border-gray-200 rounded-lg p-2 bg-white">
-                  <div className="text-[10px] font-bold text-gray-500 mb-1">
-                    ✏️ {editing?.subject_kind === "staff" ? "근로자" : "회원(보호자)"} 서명 입력
-                  </div>
-                  <div className="space-y-0.5 text-[11px] text-gray-800 mb-1.5">
-                    <div>연락처: {editing?.form_data?.worker_phone || editing?.form_data?.phone || "-"}</div>
-                    <div>이  름: <b>{editing?.subject_name || "-"}</b></div>
-                  </div>
-                  <ContractSignaturePad
-                    label="서명"
-                    value={editing?.signature || ""}
-                    onChange={(dataUrl) => setEditing({ ...editing, signature: dataUrl })}
-                    width={240}
-                    height={70}
-                  />
-                </div>
-                {/* 우: 직인 체크박스 입력 */}
-                <div className="border border-gray-200 rounded-lg p-2 bg-white">
-                  <div className="text-[10px] font-bold text-gray-500 mb-1">🪧 사업주 직인 설정</div>
-                  <div className="space-y-0.5 text-[11px] text-gray-800 mb-1.5">
-                    <div>사업체명: <b>위례아쿠수중운동센터</b></div>
-                    <div>대표자: <b>하유정</b></div>
-                  </div>
-                  <div className="flex items-center justify-center h-[70px] border border-gray-100 rounded bg-gray-50/40">
-                    {editing?.counter_signature === "seal"
-                      ? <CenterSeal size={64} />
-                      : <span className="text-[10px] text-gray-400">직인 표시를 체크하세요</span>}
-                  </div>
-                  <label className="flex items-center gap-1 mt-1 text-[10px] text-gray-600">
-                    <input type="checkbox" checked={editing?.counter_signature === "seal"}
-                      onChange={e => setEditing({ ...editing, counter_signature: e.target.checked ? "seal" : "" })} />
-                    생성/프린트 시 직인 표시
-                  </label>
-                </div>
-              </div>
-            </div>
-
+              {!editing._viewOnly&&<div className="no-print grid grid-cols-2 gap-3" data-noprint="true">
+                {(['signature','counter_signature'] as const).map(role=><div key={role} className="rounded-xl border p-3"><button type="button" onClick={()=>beginSign(role)} className="rounded-lg border px-3 py-2">{role==='signature'?(editing.subject_kind==='staff'?'근로자·서약자 서명':'회원·법정대리인 서명'):'센터 대표·담당자 서명'}</button>{editing[role]&&<img alt="입력된 서명" src={editing[role]} className="max-h-16"/>}</div>)}
+                {(editing.signature||editing.counter_signature)&&<button type="button" className="text-sm underline" onClick={()=>setEditing({...editing,signature:'',counter_signature:'',_signatureKey:null})}>두 서명 지우고 다시 작성</button>}
+              </div>}
+            </fieldset>
+            {signRole&&createPortal(<SignaturePadModal onClose={()=>setSignRole(null)} onSave={image=>{setEditing((ed:any)=>{const key=documentKey(ed),same=key===ed._signatureKey;return {...ed,signature:same?ed.signature:'',counter_signature:same?ed.counter_signature:'',[signRole]:image,_signatureKey:key,_view:'preview'};});setSignRole(null);}}/>,document.body)}
             <div className="no-print px-5 py-3 border-t border-gray-100 flex items-center justify-between bg-gray-50 flex-wrap gap-2">
               <div className="text-[11px] text-gray-500">
-                💡 서명 후 저장하면 PDF·프린트·이메일 발송 가능
+                서명·저장 후 인쇄 또는 PDF로 저장할 수 있습니다.
               </div>
               <div className="flex gap-2 flex-wrap">
                 <button onClick={() => setEditing(null)}
@@ -2760,7 +1919,7 @@ function ContractsPage() {
                   className="px-3 py-2 bg-purple-500 hover:bg-purple-600 text-white rounded-lg text-sm flex items-center gap-1">
                   <Download className="w-4 h-4" /> PDF 저장
                 </button>
-                <button onClick={save}
+                <button disabled={editing._viewOnly} onClick={save}
                   className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-semibold flex items-center gap-1">
                   <Save className="w-4 h-4" /> 저장
                 </button>
