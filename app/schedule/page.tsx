@@ -1704,7 +1704,7 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
             </div>
           )}
           <div className="flex bg-white border border-aqu-100 rounded-lg p-1 text-xs">
-            <button onClick={()=>setView("agenda")} className={`rounded px-3 py-1.5 ${view==="agenda"?"bg-sky-600 text-white":"text-gray-600"}`}>목록</button>
+            <button onClick={()=>{const d=todayStr();const [y,m]=d.split("-").map(Number);setSelectedDate(d);setYear(y);setMonth0(m-1);setView("agenda");}} className={`rounded px-3 py-1.5 ${view==="agenda"?"bg-sky-600 text-white":"text-gray-600"}`}>오늘의 수업</button>
             <button onClick={() => setView("month")}
               className={`px-3 py-1.5 rounded flex items-center gap-1 ${view === "month" ? "bg-aqu-600 text-white" : "text-gray-600"}`}>
               <LayoutGrid className="w-3.5 h-3.5" /> 월간
@@ -1798,7 +1798,7 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
         <div className="text-center py-10 text-gray-500">{calendarLoadError&&!loading?"시간표를 표시할 수 없습니다.":"로딩 중..."}</div>
       ) : view === "agenda" ? (
         <MobileAgenda date={selectedDate} onDate={(date:string)=>{setSelectedDate(date);const [y,m]=date.split("-").map(Number);setYear(y);setMonth0(m-1);}}
-          slots={slotsByDate[selectedDate]||[]} members={members} staff={staff} onEdit={openEditModal} onStatus={quickStatus}
+          onJournalSaved={()=>loadAll()} slots={slotsByDate[selectedDate]||[]} members={members} staff={staff} onEdit={openEditModal} onStatus={quickStatus}
           onAdd={()=>openNewModal(selectedDate)} onRevenue={()=>setRevenueDetailDate(selectedDate)}
           revenue={payments.filter((p:any)=>paymentDay(p.paid_at)===selectedDate&&paymentInCalendarTrack(p,trackTab,memberships,plans)).reduce((sum:number,p:any)=>sum+calendarPaymentNet(p,memberships),0)} />
       ) : view === "month" ? (

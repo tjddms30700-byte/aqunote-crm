@@ -14,6 +14,8 @@ const CATEGORIES = [
 ];
 const TYPES = [
   // 휴가 관련
+  { v: "half_am", label: "오전 반차", cat: "leave", color: "bg-blue-100 text-blue-700" },
+  { v: "half_pm", label: "오후 반차", cat: "leave", color: "bg-blue-100 text-blue-700" },
   { v: "annual",       label: "연차",       cat: "leave",    color: "bg-blue-100 text-blue-700" },
   { v: "sick",         label: "병가",       cat: "leave",    color: "bg-red-100 text-red-700" },
   { v: "personal",     label: "개인휴가",    cat: "leave",    color: "bg-purple-100 text-purple-700" },
@@ -80,7 +82,10 @@ export default function LeavePage() {
   async function submitRequest() {
     if (!form.staff_id) return alert("신청자를 선택해 주세요");
     const orgId = (await supabase.from("organizations").select("id").limit(1).single()).data?.id;
-    const days = Math.round((new Date(form.end_date).getTime() - new Date(form.start_date).getTime()) / 86400000) + 1;
+    const half = form.category === "leave" && ["half_am","half_pm"].includes(form.leave_type);
+    if (half && form.start_date !== form.end_date) return alert("반차는 시작일과 종료일을 같은 날로 선택해주세요.");
+    if (!form.start_date || !form.end_date || form.start_date > form.end_date) return alert("신청 기간을 확인해주세요.");
+    const days = half ? 0.5 : Math.round((new Date(form.end_date).getTime() - new Date(form.start_date).getTime()) / 86400000) + 1;
 
     // ✅ v3.20.15: category·purchase_* 필드 포함, 없는 컴럼은 자동 폴백
     const basePayload: any = {
@@ -107,6 +112,7 @@ export default function LeavePage() {
           ? await q.update(payload).eq("id", editReq.id).select()
           : await q.insert(payload).select();
         if (!error) return null;
+        if (half) return error;
         const m = (error.message || "").match(/column "([^"]+)"/i);
         if (m?.[1] && m[1] in payload) { delete payload[m[1]]; continue; }
         return error;
@@ -372,7 +378,7 @@ export default function LeavePage() {
                 <label className="text-xs font-semibold text-gray-600 mb-1 block">세부 종류</label>
                 <div className="grid grid-cols-3 gap-1">
                   {TYPES.filter(t => t.cat === form.category).map(t => (
-                    <button key={t.v} onClick={() => setForm({ ...form, leave_type: t.v })}
+                    <button key={t.v} onClick={() => setForm({ ...form, leave_type:t.v, end_date:t.v.startsWith("half_")?form.start_date:form.end_date })}
                       className={`py-1.5 rounded text-xs border ${form.leave_type === t.v ? t.color + " font-bold border-transparent" : "bg-white border-gray-200"}`}>
                       {t.label}
                     </button>
@@ -437,7 +443,7 @@ export default function LeavePage() {
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="text-xs font-semibold text-gray-600 mb-1 block">{form.category === "leave" ? "시작일" : "구매일 / 지출일"}</label>
-                  <input type="date" value={form.start_date} onChange={e => setForm({ ...form, start_date: e.target.value })}
+                  <input type="date" value={form.start_date} onChange={e => setForm({ ...form, start_date:e.target.value, end_date:String(form.leave_type).startsWith("half_")?e.target.value:form.end_date })}
                     className="w-full px-2 py-2 border border-gray-200 rounded-lg text-sm" />
                 </div>
                 <div>

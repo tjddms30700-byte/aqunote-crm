@@ -16,6 +16,7 @@ export default function BoardPage() {
   const [posts, setPosts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [category, setCategory] = useState<string>("");
+  useEffect(()=>{if(new URLSearchParams(location.search).get("mobileNotice")==="1")setCategory("notice");},[]);
   const [showModal, setShowModal] = useState(false);
   const [viewing, setViewing] = useState<any>(null);
   const [comments, setComments] = useState<any[]>([]);
@@ -69,6 +70,7 @@ export default function BoardPage() {
   }
 
   async function openPost(p: any) {
+    if(p.category==='notice'){const {data:{user}}=await supabase.auth.getUser();if(user)try{localStorage.setItem(`aqu-notice-read:${user.id}:${p.id}`,String(p.updated_at||p.created_at));window.dispatchEvent(new Event('aqunote-notice-read'));}catch{}}
     // view count 증가
     await supabase.from("posts").update({ view_count: (p.view_count || 0) + 1 }).eq("id", p.id);
     setViewing(p);
