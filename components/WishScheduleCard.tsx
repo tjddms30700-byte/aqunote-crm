@@ -13,11 +13,14 @@ import { Edit2, Save, X, Calendar } from "lucide-react";
  */
 
 const DAYS_KO = ["월", "화", "수", "목", "금", "토"];
+const AQUA_DAYS_KO = [...DAYS_KO, "일"];
 const TIME_SLOTS = [
   "10:00~11:10", "11:10~12:20", "12:20~13:30", "13:30~14:40",
   "14:40~15:50", "15:50~17:00", "17:00~18:10", "18:10~19:20",
   "19:20~20:30", "20:30~21:40",
 ];
+const SUNDAY_SLOTS = TIME_SLOTS.slice(0, 5);
+const availableSlots = (day: string, slots: string[]) => day === "일" ? SUNDAY_SLOTS : slots;
 // 시간 표기를 짧게 (18:10~19:20 → 18:10)
 const shortTime = (slot: string) => slot.split("~")[0];
 // ✅ v3.54.0: 지상재활 트랙은 30분 단위 그리드 (신청폼과 동일 포맷 "월 10:30")
@@ -27,7 +30,7 @@ const GROUND_SLOTS: string[] = (() => {
   return out;
 })();
 
-function parseWishDays(raw: string[] | null | undefined): string[] {
+function parseWishDays(raw: string[] | null | undefined, daysKo: string[]): string[] {
   if (!raw) return [];
   const arr = Array.isArray(raw) ? raw : [raw];
   const out = new Set<string>();
@@ -35,7 +38,7 @@ function parseWishDays(raw: string[] | null | undefined): string[] {
     if (!s) continue;
     const parts = String(s).split(/[;,|/\s]+/).map(x => x.trim().replace("요일", ""));
     for (const p of parts) {
-      if (DAYS_KO.includes(p)) out.add(p);
+      if (daysKo.includes(p)) out.add(p);
     }
   }
   return Array.from(out);
@@ -50,8 +53,8 @@ const normSlot = (s: string) => s.replace(/\s/g, "");
  *  - 시간 패턴이 전혀 없는 텍스트(예: "오후 늦게")만 자유 텍스트 칩으로 보존
  *  → 직원이 일일이 다시 입력할 필요 없이, 기존 상담폼 정보가 그리드에 자동 반영됨
  */
-function buildGrid(wishDays: string[] | null | undefined, wishTimeSlots: string[] | null | undefined, slotList: string[] = TIME_SLOTS) {
-  const days = parseWishDays(wishDays);
+function buildGrid(wishDays: string[] | null | undefined, wishTimeSlots: string[] | null | undefined, slotList: string[] = TIME_SLOTS, daysKo: string[] = AQUA_DAYS_KO) {
+  const days = parseWishDays(wishDays, daysKo);
   const times = (wishTimeSlots || []).map(String).filter(Boolean);
   const grid: Record<string, Set<string>> = {};
   const free = new Set<string>();
@@ -67,7 +70,9 @@ function buildGrid(wishDays: string[] | null | undefined, wishTimeSlots: string[
       const p = p0;
 
       // ① 이 텍스트에 포함된 요일 추출 ("토요일", "토" 등)
-      const dayHits = DAYS_KO.filter(d => p.replace(/요일/g, "").includes(d));
+      const sunday = /(?:^|\s)일(?:요일)?(?=\s*\d{1,2}:|\s|$)/.test(p);
+      if (sunday && !daysKo.includes("일")) { free.add(p0); continue; }
+      const dayHits = daysKo.filter(d => d === "일" ? sunday : p.replace(/요일/g, "").includes(d));
 
       // ② 시간 범위(HH:MM~HH:MM) 전부 추출 → 슬롯 매핑
       const slotsFound = new Set<string>();
@@ -93,7 +98,9 @@ function buildGrid(wishDays: string[] | null | undefined, wishTimeSlots: string[
         // 요일이 텍스트에 있으면 그 요일만 / 없으면 선택된 요일 전체에 펼침
         const targets = dayHits.length > 0 ? dayHits : days;
         if (targets.length === 0) { free.add(p0); continue; }  // 요일 정보가 아예 없으면 보존
-        for (const d of targets) for (const s of slotsFound) ensure(d).add(s);
+        let saved = false;
+        for (const d of targets) for (const s of slotsFound) if (availableSlots(d, slotList).includes(s)) { ensure(d).add(s); saved = true; }
+        if (!saved) free.add(p0);
         continue;
       }
 
@@ -119,7 +126,8 @@ export default function WishScheduleCard({
 }) {
   const isGround = String(serviceTrack || "").toLowerCase() === "ground"; // ✅ v3.54.0
   const SLOT_LIST = isGround ? GROUND_SLOTS : TIME_SLOTS;
-  const initial = buildGrid(wishDays, wishTimeSlots, SLOT_LIST);
+  const daysKo = isGround ? DAYS_KO : AQUA_DAYS_KO;
+  const initial = buildGrid(wishDays, wishTimeSlots, SLOT_LIST, daysKo);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   // 편집용 상태
@@ -135,6 +143,7 @@ export default function WishScheduleCard({
     Object.values(g).reduce((acc, s) => acc + (s?.size || 0), 0);
 
   function toggleCell(day: string, slot: string) {
+    if (!availableSlots(day, SLOT_LIST).includes(slot)) return;
     setGrid(prev => {
       const next: Record<string, Set<string>> = {};
       for (const [d, set] of Object.entries(prev)) next[d] = new Set(set);
@@ -150,7 +159,8 @@ export default function WishScheduleCard({
       const next: Record<string, Set<string>> = {};
       for (const [d, set] of Object.entries(prev)) next[d] = new Set(set);
       const cur = next[day] || new Set();
-      next[day] = cur.size === SLOT_LIST.length ? new Set() : new Set(SLOT_LIST);
+      const allowed = availableSlots(day, SLOT_LIST);
+      next[day] = cur.size === allowed.length ? new Set() : new Set(allowed);
       return next;
     });
   }
@@ -166,11 +176,11 @@ export default function WishScheduleCard({
     // 그리드 → wish_days + 요일 접두 wish_time_slots
     const outDays: string[] = [];
     const outSlots: string[] = [];
-    for (const d of DAYS_KO) {
+    for (const d of daysKo) {
       const set = grid[d];
       if (set && set.size > 0) {
         outDays.push(d);
-        for (const s of SLOT_LIST) if (set.has(s)) outSlots.push(`${d} ${s}`);
+        for (const s of availableSlots(d, SLOT_LIST)) if (set.has(s)) outSlots.push(`${d} ${s}`);
       }
     }
     const { error } = await supabase.from("members")
@@ -186,7 +196,7 @@ export default function WishScheduleCard({
   }
 
   function cancelEdit() {
-    const re = buildGrid(wishDays, wishTimeSlots, SLOT_LIST);
+    const re = buildGrid(wishDays, wishTimeSlots, SLOT_LIST, daysKo);
     const g: Record<string, Set<string>> = {};
     for (const [d, set] of Object.entries(re.grid)) g[d] = new Set(set);
     setGrid(g);
@@ -231,7 +241,7 @@ export default function WishScheduleCard({
             <thead>
               <tr>
                 <th className="p-1 w-14 text-slate-400 font-semibold">시간</th>
-                {DAYS_KO.map(d => {
+                {daysKo.map(d => {
                   const active = editing
                     ? (grid[d]?.size || 0) > 0
                     : (viewGrid[d]?.size || 0) > 0;
@@ -240,7 +250,7 @@ export default function WishScheduleCard({
                       onClick={() => editing && toggleDayAll(d)}
                       className={`p-1 rounded-md font-bold ${active ? "bg-blue-500 text-white" : "bg-slate-100 text-slate-500"} ${editing ? "cursor-pointer hover:opacity-80" : ""}`}
                       title={editing ? "클릭하면 이 요일 전체 선택/해제" : undefined}>
-                      {d}
+                      {d === "일" ? "일요일" : d}
                     </th>
                   );
                 })}
@@ -250,7 +260,8 @@ export default function WishScheduleCard({
               {SLOT_LIST.map(slot => (
                 <tr key={slot}>
                   <td className="p-1 text-center font-mono text-slate-500 whitespace-nowrap">{shortTime(slot)}</td>
-                  {DAYS_KO.map(d => {
+                  {daysKo.map(d => {
+                    if (!availableSlots(d, SLOT_LIST).includes(slot)) return <td key={d} aria-label="미운영" className="rounded-md bg-slate-100 text-center text-slate-500">–</td>;
                     const on = editing ? !!grid[d]?.has(slot) : !!viewGrid[d]?.has(slot);
                     return (
                       <td key={d}
