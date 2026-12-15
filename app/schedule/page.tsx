@@ -1043,7 +1043,23 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
         if(!clock)throw new Error('시작 시간을 선택해주세요.');
         if(f.recurring_enabled)throw new Error('연타임은 날짜별로 2개 일정을 함께 등록해주세요. 반복 예약을 해제해주세요.');
         if(!f._double_request_id)f._double_request_id=crypto.randomUUID();
-        await deskRpc('desk_book_double',{p_request:f._double_request_id,p_payload:{...bookingPayload({...f,time_slot:clock},trackTab),duration_minutes:reservationMinutes(f,trackTab)}});
+        const payload=bookingPayload({...f,time_slot:clock},trackTab);
+        if (lessonTrack(payload.track)==='aqua') {
+          const accepted: Record<string,string>={};
+          for (let step=0;;step++) {
+            const {data,error:sessionError}=await supabase.auth.getSession();
+            if(sessionError||!data.session)throw new Error('직원 계정으로 다시 로그인해주세요.');
+            const r=await supabase.rpc('desk_book_double_3961',{p_request:f._double_request_id,p_payload:{...payload,fixed_confirmations_3961:accepted}}).setHeader('Authorization',`Bearer ${data.session.access_token}`);
+            if(!r.error)break;
+            if(r.error.code==='PGRST202')throw new Error('수중 연타임 v3.96.1 SQL을 먼저 적용해주세요.');
+            const {code,hint,details,message}=r.error;
+            if(code!=='P3960'||step>=2||!/^\d{2}:\d{2}$/.test(hint||'')||!/^[a-f0-9]{32}$/.test(details||'')||accepted[hint])throw new Error(message);
+            if(!window.confirm(message))return;
+            accepted[hint]=details;
+          }
+        } else {
+          await deskRpc('desk_book_double',{p_request:f._double_request_id,p_payload:payload});
+        }
         setModal(null);await loadAll();
       }catch(e:any){alert('연타임 등록 실패: '+e.message+'\n두 일정은 함께 저장되며 실패하면 모두 취소됩니다.');}
       finally{setSaving(false);}
@@ -1129,7 +1145,7 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
     let lastInsertedSlot: any = null;
 
     // ✅ v3.28.1: safeInsert 강화 - RLS/타입 오류 명확히 표시, 삽입 결과 검증까지
-    async function safeInsert(payload: any): Promise<any> {
+    async function safeInsert(payload: any, staffAccessToken?: string): Promise<any> {
       let cur: any = { ...payload };
       let lastErr: any = null;
       // deleted_at 제거 (v3.28 Hard Delete 이후 불필요)
@@ -1138,7 +1154,9 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
       Object.keys(cur).forEach(k => { if (cur[k] === undefined) delete cur[k]; });
 
       for (let i = 0; i < 20; i++) {
-        const r = await supabase.from("schedule_slots").insert(cur).select();
+        const request = supabase.from("schedule_slots").insert(cur).select();
+        if (staffAccessToken) request.setHeader('Authorization', `Bearer ${staffAccessToken}`);
+        const r = await request;
         if (!r.error && r.data && r.data.length > 0) {
           lastInsertedSlot = r.data[0];
           console.log("✅ v3.28.1 schedule_slots 삽입 성공:", r.data[0]?.id);
@@ -1248,10 +1266,18 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
         if (classEvent && counted(effectiveStatus)) {
           await saveScheduleAttendance({ payload, historicalHandling: f.historical_handling || "deduct" });
         } else {
-          let err = await safeInsert(payload);
-          if (err?.code === 'P3960' && typeof err.details === 'string' && /^[a-f0-9]{32}$/.test(err.details)) {
+          const needsStaffSession = lessonTrack(payload.track) === 'aqua' &&
+            ['lesson', 'makeup'].includes(payload.event_type || 'lesson') && !!payload.member_id &&
+            ['scheduled', 'reserved'].includes(payload.status || 'scheduled');
+          const readStaffToken = async () => {
+            const { data, error } = await supabase.auth.getSession();
+            if (error || !data.session?.access_token) throw new Error('직원 로그인 세션이 없습니다. 아쿠노트에서 다시 로그인한 뒤 저장해주세요.');
+            return data.session.access_token;
+          };
+          let err = await safeInsert(payload, needsStaffSession ? await readStaffToken() : undefined);
+          if (needsStaffSession && err?.code === 'P3960' && typeof err.details === 'string' && /^[a-f0-9]{32}$/.test(err.details)) {
             if (!window.confirm(err.message)) return;
-            err = await safeInsert({ ...payload, metadata: { fixed_oneoff_3960: err.details } });
+            err = await safeInsert({ ...payload, metadata: { fixed_oneoff_3960: err.details } }, await readStaffToken());
           }
           if (err) throw err;
         }

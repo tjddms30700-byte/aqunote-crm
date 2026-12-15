@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, useMemo } from "react";
 import { supabase } from "@/lib/supabase";
+import { consultRpc } from "@/lib/consultations";
 import {MemberClinicalSummary,MemberClinicalSessions} from "@/components/MemberClinicalWorkspace";
 import { remainingOf, totalOf } from "@/lib/membershipFifo";
 import {displayRemaining} from "@/lib/membershipBalance";
@@ -131,7 +132,7 @@ export default function MemberDetail() {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<"info" | "consult_form" | "chart" | "history" | "assessment" | "bodymap" | "sessions" | "iep_behavior" | "documents">("info");
 
-  useEffect(()=>{if(!id||id.startsWith('lead_')||member?.id!==id||tab!=='info')return;let alive=true;setPickedWebForm('');supabase.rpc('member_web_forms_3960',{p_member:id}).then(({data,error})=>{if(alive)setWebForms({member:id,rows:Array.isArray(data)?data:[],error:!!error});});return()=>{alive=false;};},[id,member?.id,tab]);
+  useEffect(()=>{if(!id||id.startsWith('lead_')||member?.id!==id||tab!=='info')return;let alive=true;setPickedWebForm('');consultRpc('member_web_forms_3960',{p_member:id}).then(data=>{if(alive)setWebForms({member:id,rows:Array.isArray(data)?data:[]});}).catch(()=>{if(alive)setWebForms({member:id,rows:[],error:true});});return()=>{alive=false;};},[id,member?.id,tab]);
 
   // Documents state
   const [docs, setDocs] = useState<any[]>([]);
