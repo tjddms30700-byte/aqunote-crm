@@ -1248,7 +1248,11 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
         if (classEvent && counted(effectiveStatus)) {
           await saveScheduleAttendance({ payload, historicalHandling: f.historical_handling || "deduct" });
         } else {
-          const err = await safeInsert(payload);
+          let err = await safeInsert(payload);
+          if (err?.code === 'P3960' && typeof err.details === 'string' && /^[a-f0-9]{32}$/.test(err.details)) {
+            if (!window.confirm(err.message)) return;
+            err = await safeInsert({ ...payload, metadata: { fixed_oneoff_3960: err.details } });
+          }
           if (err) throw err;
         }
         // 완료 신규 등록도 공용 출결 경로로 1회만 차감

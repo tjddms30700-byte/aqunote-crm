@@ -126,8 +126,12 @@ export default function MemberDetail() {
   const router = useRouter();
   const id = params?.id as string;
   const [member, setMember] = useState<Member | null>(null);
+  const [webForms,setWebForms]=useState<{member:string;rows:{id:string;created_at:string;payload:any}[];error?:boolean}|null>(null);
+  const [pickedWebForm,setPickedWebForm]=useState('');
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<"info" | "consult_form" | "chart" | "history" | "assessment" | "bodymap" | "sessions" | "iep_behavior" | "documents">("info");
+
+  useEffect(()=>{if(!id||id.startsWith('lead_')||member?.id!==id||tab!=='info')return;let alive=true;setPickedWebForm('');supabase.rpc('member_web_forms_3960',{p_member:id}).then(({data,error})=>{if(alive)setWebForms({member:id,rows:Array.isArray(data)?data:[],error:!!error});});return()=>{alive=false;};},[id,member?.id,tab]);
 
   // Documents state
   const [docs, setDocs] = useState<any[]>([]);
@@ -1039,9 +1043,15 @@ export default function MemberDetail() {
 
                   {/* ✅ v3.58.1: 신청폼 원본 그대로 - 실제 신청서처럼 섹션 카드로 표시 */}
                   {(() => {
-                    const cf = (member?.extra?.consult_form || {}) as any;
-                    const sections = buildFormSections(cf);
-                    if (sections.length === 0) return null;
+                    const matching=webForms?.member===id?webForms:null, originals=matching?.rows||[];
+                    const selected=originals.find(row=>row.id===pickedWebForm)||originals[0];
+                    const extra:any=member?.extra||{};
+                    const flat=extra.agree_privacy===true&&(extra.child_name||extra.name)?extra:null;
+                    const cf = selected?.payload || extra.consult_form || (member as any)?.consult_form || flat || {};
+                    const displayForm=Object.fromEntries(Object.entries(cf).filter(([k])=>!['submission_id','intake_memo','program','member_id','id'].includes(k)));
+                    if (Object.prototype.hasOwnProperty.call(displayForm,"remarks")) { displayForm["비고 · 수업 일정 요청"]=displayForm.remarks; delete displayForm.remarks; }
+                    const sections = buildFormSections(displayForm);
+                    if (sections.length === 0) return matching?.error?<p className="mt-3 text-sm text-amber-800">제출된 신청폼 원본을 조회하지 못했습니다.</p>:matching?<p className="mt-3 text-sm text-slate-600">연결된 신청폼 원본이 없습니다. 회원 메모와 상담 기록은 별도로 확인할 수 있습니다.</p>:null;
                     const isGround = (member as any)?.service_track === "ground";
                     const formTitle = isGround
                       ? "지상재활 상담 신청서"
@@ -1054,6 +1064,7 @@ export default function MemberDetail() {
                           <span className="text-[10px] font-normal bg-white/20 px-2 py-0.5 rounded-full">제출된 신청폼 원본</span>
                         </div>
                         <div className="bg-slate-50 p-3 space-y-3">
+                          {originals.length>1&&<label className="block text-sm">제출 이력 <select className="ml-2 rounded border p-2" value={selected?.id||''} onChange={e=>setPickedWebForm(e.target.value)}>{originals.map(row=><option key={row.id} value={row.id}>{new Date(row.created_at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})}</option>)}</select></label>}
                           {sections.map((sec, si2) => (
                             <div key={si2} className="bg-white rounded-xl border border-slate-200 p-4">
                               <div className="text-xs font-bold text-slate-800 mb-2.5 pb-2 border-b border-slate-100 flex items-center gap-1.5">

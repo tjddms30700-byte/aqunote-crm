@@ -72,6 +72,9 @@ export async function POST(req: Request) {
     memoParts.push("━━━━━ 희망 사항 ━━━━━");
     memoParts.push(`[희망 지점] ${body.wish_branch || "위례본점"}`);
     if (body.wish_start_date) memoParts.push(`[희망 시작일] ${body.wish_start_date}`);
+    if (body.program === 'sunday-2027-q1') memoParts.push('[일요일 방학특강] 2027년 1~3월');
+    if (Array.isArray(body.wish_time_slots)&&body.wish_time_slots.length) memoParts.push(`[희망 수업 시간] ${body.wish_time_slots.join(', ')}`);
+    if (typeof body.remarks==='string'&&body.remarks.trim()) memoParts.push(`[비고]\n${body.remarks}`);
 
     memoParts.push("");
     memoParts.push("━━━━━ 개인정보/의료정보 동의: ✅ ━━━━━");

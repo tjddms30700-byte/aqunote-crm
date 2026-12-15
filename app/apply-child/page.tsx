@@ -43,6 +43,7 @@ export default function ApplyChildPage() {
     medication: "",
     treatment_history: "",
     special_notes: "",
+    remarks: "",
     expected_change: "",
     // 4단계: 희망 시간
     wish_branch: "위례본점",
@@ -236,6 +237,7 @@ export default function ApplyChildPage() {
               <TextArea label="특이사항" value={form.special_notes}
                 onChange={(v: string) => update("special_notes", v)}
                 placeholder="알레르기, 발작 이력, 물에 대한 반응 등 저희가 미리 알아야 할 사항" rows={2} />
+              <TextArea label="비고 · 수업 일정 요청" value={form.remarks} onChange={(v: string) => update("remarks", v)} placeholder="예: 동생과 이어지는 시간대 수업을 희망합니다." rows={2} />
               <TextArea label="기대하는 변화" value={form.expected_change}
                 onChange={(v: string) => update("expected_change", v)}
                 placeholder="수중재활을 통해 기대하시는 변화나 목표를 알려주세요" rows={2} />

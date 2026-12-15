@@ -33,6 +33,7 @@ export default function ApplySundayPage() {
     medication: "",
     treatment_history: "",
     special_notes: "",
+    remarks: "",
     expected_change: "",
     // 4단계: 희망 시간
     wish_branch: "위례본점",
@@ -115,7 +116,7 @@ export default function ApplySundayPage() {
       const res = await fetch("/api/apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, submission_id:submissionRef.current.id, member_type: "child", special_notes: ["[일요일 방학특강] 2027년 1~3월 · " + TIME_SLOTS.filter(slot => form.wish_time_slots.includes("일 " + slot.slice(0,5))).join(", "), form.special_notes].filter(Boolean).join("\n") }),
+        body: JSON.stringify({ ...form, submission_id:submissionRef.current.id, member_type: "child", program:'sunday-2027-q1'  }),
       });
       const j = await res.json();
       if (res.ok && j.success===true) setDone(true);
@@ -228,6 +229,7 @@ export default function ApplySundayPage() {
               <TextArea label="특이사항" value={form.special_notes}
                 onChange={(v: string) => update("special_notes", v)}
                 placeholder="알레르기, 발작 이력, 물에 대한 반응 등 저희가 미리 알아야 할 사항" rows={2} />
+              <TextArea label="비고 · 수업 일정 요청" value={form.remarks} onChange={(v: string) => update("remarks", v)} placeholder="예: 동생과 이어지는 시간대 수업을 희망합니다." rows={2} />
               <TextArea label="기대하는 변화" value={form.expected_change}
                 onChange={(v: string) => update("expected_change", v)}
                 placeholder="수중재활을 통해 기대하시는 변화나 목표를 알려주세요" rows={2} />
