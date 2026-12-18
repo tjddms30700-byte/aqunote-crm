@@ -62,16 +62,46 @@ function alignEntries(entries:OrderedEntry[],units:MemoUnit[],warnings:string[])
  });
  return out;
 }
-export function reconstructOrderedParent(value:any,units:MemoUnit[],home:unknown=''){
+export const ABA_PARENT_SECTIONS=['오늘의 모습','수업의 의미','집에서 함께해 주세요'] as const;
+// 보호자 카톡(D 수중ABA)에서만 쓰는 언어 점검 — 초안을 버리지 않고 검토 경고만 남긴다.
+const ABA_PARENT_JARGON=/(?:ABC(?:\s*분석)?|antecedent|consequence|task\s+analysis|prompt(?:ing)?|fading|DRA|DRI|DRO|FCT|mands?|reinforcement|tokens?|maintenance|generalization|response\s+latency)(?![A-Za-z])|촉구|과제\s*분석|정적\s*강화|행동\s*기능|대체\s*행동|선행\s*사건|후속\s*결과|반응\s*지연|일반화/i;
+// 모델이 제목을 직접 적었더라도 파트 안에 중복 제목이 남지 않게 시작 줄의 제목만 걷어낸다.
+function cleanAbaSection(text:string){
+ let t=text.replace(/\r\n?/g,'\n').trim();
+ if(!t)return '';
+ for(const title of ABA_PARENT_SECTIONS){
+  const escaped=title.split(/\s+/).map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('[ \\t]*');
+  const re=new RegExp('^[ \\t]*(?:#{1,4}[ \\t]*)?(?:\\[|【)?[ \\t]*(?:\\*\\*)?[ \\t]*'+escaped+'[ \\t]*(?:\\*\\*)?[ \\t]*(?:\\]|】)?[ \\t]*(?:[:：][ \\t]*|[ \\t]*(?![가-힣]))','gm');
+  t=t.replace(re,'');
+ }
+ return t.replace(/\n[ \t]*\n(?:[ \t]*\n)+/g,'\n\n').trim();
+}
+function assembleAbaParent(facts:string[],meanings:string[],home:string,warnings:string[]){
+ const today=cleanAbaSection(facts.filter(Boolean).join(' '));
+ const meaning=cleanAbaSection(meanings.filter(Boolean).join(' '));
+ const homeText=cleanAbaSection(home);
+ const parts:string[]=[];
+ if(today)parts.push(`${ABA_PARENT_SECTIONS[0]}\n${today}`);else warnings.push('수중ABA 보호자 카톡의 "오늘의 모습" 파트 내용이 비어 있어요. 확인해 주세요.');
+ if(meaning)parts.push(`${ABA_PARENT_SECTIONS[1]}\n${meaning}`);else warnings.push('수중ABA 보호자 카톡의 "수업의 의미" 파트 내용이 비어 있어요. 확인해 주세요.');
+ if(homeText)parts.push(`${ABA_PARENT_SECTIONS[2]}\n${homeText}`);else warnings.push('수중ABA 보호자 카톡의 "집에서 함께해 주세요" 파트 내용이 비어 있어요. 확인해 주세요.');
+ const parent=parts.join('\n\n');
+ if(meaning&&meaning.split(/(?<=[.!?。])\s+|\n+/).filter(Boolean).length<2)warnings.push('수중ABA 보호자 카톡의 "수업의 의미" 파트가 짧아요. 해석을 2문장 이상으로 충분히 담았는지 검토해 주세요.');
+ const jargon=parent.match(ABA_PARENT_JARGON);
+ if(jargon)warnings.push(`보호자 카톡에 ABA 전문용어('${jargon[0]}')가 보여요. 보호자가 이해하기 쉬운 한국어로 다듬어 주세요.`);
+ return parent;
+}
+export function reconstructOrderedParent(value:any,units:MemoUnit[],home:unknown='',opts:{style?:JournalStyle}={}){
  if(!Array.isArray(value)||!value.length)fail('AI_ACTIVITY_OMISSION','AI 응답의 활동 단위 개수가 입력과 다릅니다.');
  if(!units.length)fail('AI_MEMO_UNITS','입력 문단이 비어 있습니다.');
  const warnings:string[]=[];
  const entries=normalizeEntries(value,warnings);
  const aligned=alignEntries(entries,units,warnings);
  const allNumbers=new Set(units.flatMap(u=>[...plainNumbers(u.text),...quantities(u.text).map(q=>String(q.value))]));
+ const facts:string[]=[],meanings:string[]=[];
  const paragraphs=aligned.map((a,i)=>{
   const source=correctMemoTypos(units[i].text),fact=a.paragraph.trim()||source,meaning=a.meaning.trim();
   if(/완치|치료 효과가 입증|반드시 (?:좋아|향상)|확실히 (?:향상|개선)/.test(fact+' '+meaning))fail('AI_EFFECT_ASSERTION','근거 없는 치료 효과 단정이 포함되어 있습니다.');
+  facts.push(fact);meanings.push(meaning);
   if(!a.fromModel)return fact;
   const expected=quantities(source),actual=quantities(fact);const expectedKeys=new Set(expected.map(q=>q.key)),actualKeys=new Set(actual.map(q=>q.key));
   for(const q of actual){
@@ -96,7 +126,7 @@ export function reconstructOrderedParent(value:any,units:MemoUnit[],home:unknown
    prev=Math.max(prev,index);
   }
   for(const q of quantities(meaning))if(!allNumbers.has(String(q.value)))warnings.push(`${i+1}번째 전문 설명: '${q.raw}'가 새로운 관찰 사실로 작성되지 않았는지 확인해 주세요.`);
-  if(found.length&&meaning&&meaning.split(/(?<=[.!?。])\s+|\n+/).filter(Boolean).length<2)warnings.push(`${i+1}번째 활동의 전문 설명이 짧아요. 2~3문장인지 검토해 주세요.`);
+  if(opts.style!=='D'&&found.length&&meaning&&meaning.split(/(?<=[.!?。])\s+|\n+/).filter(Boolean).length<2)warnings.push(`${i+1}번째 활동의 전문 설명이 짧아요. 2~3문장인지 검토해 주세요.`);
   return fact+(meaning?'\n\n'+meaning:'');
  });
  let homeText='';
@@ -107,7 +137,7 @@ export function reconstructOrderedParent(value:any,units:MemoUnit[],home:unknown
   else if(typeof home==='object')homeText=Object.values(home as Record<string,unknown>).filter(x=>typeof x==='string').join(' ').trim();
   else homeText=String(home).trim();
  }
- const parent=paragraphs.join('\n\n')+(homeText?'\n\n'+homeText:'');
+ const parent=opts.style==='D'?assembleAbaParent(facts,meanings,homeText,warnings):paragraphs.join('\n\n')+(homeText?'\n\n'+homeText:'');
  if(parent.length>100000)fail('AI_FORMAT_LENGTH','카톡이 기술적 저장 상한 100,000자를 초과했습니다. 자동으로 자르거나 원문으로 대체하지 않았습니다.');
  return {parent,fallback:0,warnings:Array.from(new Set(warnings))};
 }
@@ -117,7 +147,7 @@ export function parseOrderedJournal(text:string,units:MemoUnit[],opts:{style?:Jo
  const warnings:string[]=[];
  let parent='';
  if(Array.isArray(x.ordered_units)&&x.ordered_units.length){
-  const assembled=reconstructOrderedParent(x.ordered_units,units,x.home_coaching);
+  const assembled=reconstructOrderedParent(x.ordered_units,units,x.home_coaching,{style:opts.style});
   parent=assembled.parent;warnings.push(...assembled.warnings);
  }else if(typeof x.parent_message==='string'&&x.parent_message.trim()){
   const home=typeof x.home_coaching==='string'&&x.home_coaching.trim()?'\n\n'+x.home_coaching.trim():'';

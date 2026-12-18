@@ -207,13 +207,16 @@ export function finalizeParentMessage(text:string,name:string,style:JournalStyle
 const ORDERED_OUTPUT_RULES=`[출력 JSON — 서버가 순서대로 재구성]
 JSON 객체 하나만 출력한다. 필드: tags(오늘 실제 활동 태그 1~7개), ordered_units(배열 — 각 항목 {"index":정수,"paragraph":"...","clinical_meaning":"..."}), home_coaching(문자열), clinical_record({"S":"...","O":"...","A":"...","P":"..."} 객체, 네 필드 모두 비어 있지 않은 문자열).
 ordered_units는 입력 memo_units와 같은 개수·같은 index·같은 순서로 만든다. 각 단위의 paragraph에는 그 활동의 사실 서술, clinical_meaning에는 전문 설명 2~3문장을 둔다. home_coaching에는 가정 연계와 부모 반응 말 예시를 둔다.`;
+const ABA_OUTPUT_RULES=`[출력 JSON — 서버가 3파트 제목으로 조립]
+JSON 객체 하나만 출력한다. 필드: tags(오늘 실제 활동 태그 1~7개), ordered_units(배열 — 각 항목 {"index":정수,"paragraph":"...","clinical_meaning":"..."}, 입력 memo_units와 같은 개수·같은 index·같은 순서), home_coaching(문자열), clinical_record({"S":"...","O":"...","A":"...","P":"..."} 객체, 네 필드 모두 비어 있지 않은 문자열).
+서버가 ordered_units의 paragraph를 순서대로 이어 붙여 '오늘의 모습' 파트를, clinical_meaning을 모아 '수업의 의미' 파트를, home_coaching으로 '집에서 함께해 주세요' 파트를 각각의 제목 아래에 배치한다. 세 파트 제목과 번호(1·2·3, ①②③, •, -)는 JSON 문자열 안에 직접 쓰지 않는다. 단위별 paragraph·clinical_meaning은 이어 붙였을 때 중복이나 어색한 끊김 없이 한 편의 글로 읽히도록 쓴다.`;
 export function journalPrompt(style:JournalStyle,track:string,child:boolean){
  if(style==='C')return oralJournalPrompt(child)+`\n\n${ORDERED_OUTPUT_RULES}`;
  const styleBlock=style==='A'?sensoryIntegrationPrompt(child):style==='B'?aquaticRehabPrompt(child):aquaticAbaPrompt(child);
  return SOURCE_FIRST_RULES+`
 
 [대상과 말투]
-실제 담당자가 최종 검토할 알림장과 SOAP 초안이다. 이름이 필요하면 입력에 있는 ${JOURNAL_MEMBER_TOKEN} 표기만 그대로 사용한다. 회원 이름·회원이름·친근이름으로 풀어 쓰거나 실제 이름을 추정하지 않는다. ${child?"아동 이름 뒤에 님, 회원님을 절대 붙이지 않는다. 자리표시자 뒤에는 이/가, 은/는, 에게, 도 등 필요한 조사만 붙인다.":"성인은 이름 뒤에 님을 한 번만 붙여 정중하게 부른다."} 보호자 카톡에는 ‘~임을 시사합니다’ 대신 ‘~하는 모습이 보였어요’, ‘~가 필요해 보여요’를 써서 관찰과 해석을 구분한다. ${style==='A'?'다정한 감각통합 문체':style==='B'?'정중하고 이해하기 쉬운 수중재활 문체':'행동분석 전문용어를 보호자 눈높이로 풀어 쓰는 정중한 수중ABA 문체'}를 쓴다. 원문 문장 그대로 복사하는 데 그치지 않고 자연스러운 사실 서술과 전문적 설명 2~3문장으로 충분히 풀어 쓴다. 길어졌다는 이유로 활동을 생략하지 않는다.
+실제 담당자가 최종 검토할 알림장과 SOAP 초안이다. 이름이 필요하면 입력에 있는 ${JOURNAL_MEMBER_TOKEN} 표기만 그대로 사용한다. 회원 이름·회원이름·친근이름으로 풀어 쓰거나 실제 이름을 추정하지 않는다. ${child?"아동 이름 뒤에 님, 회원님을 절대 붙이지 않는다. 자리표시자 뒤에는 이/가, 은/는, 에게, 도 등 필요한 조사만 붙인다.":"성인은 이름 뒤에 님을 한 번만 붙여 정중하게 부른다."} 보호자 카톡에는 ‘~임을 시사합니다’ 대신 ‘~하는 모습이 보였어요’, ‘~가 필요해 보여요’를 써서 관찰과 해석을 구분한다. ${style==='A'?'다정한 감각통합 문체':style==='B'?'정중하고 이해하기 쉬운 수중재활 문체':'따뜻하고 격려하되 행동의 원인과 결과를 정확히 짚어주는 쉬운 한국어 수중ABA 문체'}를 쓴다. 원문 문장 그대로 복사하는 데 그치지 않고 자연스러운 사실 서술과 전문적 설명 2~3문장으로 충분히 풀어 쓴다. 길어졌다는 이유로 활동을 생략하지 않는다.
 [문장 부호]
 생성 본문에 직선형·곡선형 작은따옴표를 사용하지 않는다. 실제 직접 인용 대사가 필요한 경우에만 큰따옴표를 사용하고, 일반 활동명이나 강조 문구는 따옴표 없이 적는다. JSON 키와 문자열을 감싸는 큰따옴표는 형식대로 유지한다.
 [추가 내용의 구분]
@@ -226,5 +229,5 @@ S는 실제 주관적 호소·발화, O는 실제 관찰·측정, A는 신중한
 오늘 실제 활동만 1~7개를 선택한다. 임상 기능 설명·다음 계획·새 가정 제안으로 오늘 활동 태그를 늘리지 않는다. 표준 태그: ${STANDARD_TAGS.join(', ')}.
 ${styleBlock}
 ${aquaticParentRules3908(child)}
-${ORDERED_OUTPUT_RULES}`;
+${style==='D'?ABA_OUTPUT_RULES:ORDERED_OUTPUT_RULES}`;
 }
