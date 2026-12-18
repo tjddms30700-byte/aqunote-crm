@@ -1,5 +1,5 @@
 // Preserve generated narrative. Missing literal wording becomes a visible review notice, not a discarded draft.
-import {JOURNAL_GENERATION_SCHEMA,JournalFormatError,decodeJournalJson,normalizeSoapDetailed,normalizeTags,fallbackTags,type JournalResult,type JournalStyle} from './aiJournal';
+import {JOURNAL_GENERATION_SCHEMA,JOURNAL_MEMBER_TOKEN,JournalFormatError,decodeJournalJson,normalizeSoapDetailed,normalizeTags,fallbackTags,type JournalResult,type JournalStyle} from './aiJournal';
 import {quantities,plainNumbers} from './journalQuantities';
 export {SOURCE_FIRST_RULES} from './journalOrderPrompt';
 export const ORDERED_JOURNAL_SCHEMA={type:'object',additionalProperties:false,properties:{tags:JOURNAL_GENERATION_SCHEMA.properties.tags,ordered_units:{type:'array',minItems:1,maxItems:80,items:{type:'object',additionalProperties:false,properties:{index:{type:'integer'},paragraph:{type:'string'},clinical_meaning:{type:'string'}},required:['index','paragraph','clinical_meaning']}},home_coaching:{type:'string'},clinical_record:JOURNAL_GENERATION_SCHEMA.properties.clinical_record},required:['tags','ordered_units','home_coaching','clinical_record']};
@@ -62,18 +62,28 @@ function alignEntries(entries:OrderedEntry[],units:MemoUnit[],warnings:string[])
  });
  return out;
 }
-export const ABA_PARENT_SECTIONS=['오늘의 모습','수업의 의미','집에서 함께해 주세요'] as const;
+// 첫 파트 제목은 토큰형으로 두고, 서버 finalizeParentMessage→narrativeParentMessage→restoreJournalName이
+// 아동은 친근이름(박지훈→지훈이), 성인은 이름(님)으로 채운다.
+export const ABA_PARENT_SECTIONS=[`오늘의 ${JOURNAL_MEMBER_TOKEN}`,'수업의 의미','집에서 함께해 주세요'] as const;
+// 경고 문구용 표시 이름(토큰은 실제 이름으로 바뀌므로 화면에는 읽기 쉬운 말로 보여준다).
+const ABA_SECTION_WARNING_LABELS=['오늘의 회원 이름','수업의 의미','집에서 함께해 주세요'] as const;
 // 보호자 카톡(D 수중ABA)에서만 쓰는 언어 점검 — 초안을 버리지 않고 검토 경고만 남긴다.
 const ABA_PARENT_JARGON=/(?:ABC(?:\s*분석)?|antecedent|consequence|task\s+analysis|prompt(?:ing)?|fading|DRA|DRI|DRO|FCT|mands?|reinforcement|tokens?|maintenance|generalization|response\s+latency)(?![A-Za-z])|촉구|과제\s*분석|정적\s*강화|행동\s*기능|대체\s*행동|선행\s*사건|후속\s*결과|반응\s*지연|일반화/i;
 // 모델이 제목을 직접 적었더라도 파트 안에 중복 제목이 남지 않게 시작 줄의 제목만 걷어낸다.
+// 고정 제목('수업의 의미'·'집에서 함께해 주세요')은 ABA_PARENT_SECTIONS에서, 첫 파트 제목은
+// 토큰형('오늘의 {{MEMBER_NAME}}')·친근이름형('오늘의 지훈이'·'오늘의 지훈님')·옛 제목('오늘의 모습')까지 함께 걷어낸다.
+const ABA_SECTION_TITLE_PATTERNS:RegExp[]=[
+ ...ABA_PARENT_SECTIONS.slice(1).map(title=>{
+  const escaped=title.split(/\s+/).map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('[ \\t]*');
+  return new RegExp('^[ \\t]*(?:#{1,4}[ \\t]*)?(?:\\[|【)?[ \\t]*(?:\\*\\*)?[ \\t]*'+escaped+'[ \\t]*(?:\\*\\*)?[ \\t]*(?:\\]|】)?[ \\t]*(?:[:：][ \\t]*|[ \\t]*(?![가-힣]))','gm');
+ }),
+ /^[ \t]*(?:#{1,4}[ \t]*)?(?:\[|【)?[ \t]*(?:\*\*)?[ \t]*오늘의[ \t]*(?:\{\{[ \t]*MEMBER_NAME[ \t]*\}\}|\{[ \t]*(?:회원[ \t]*(?:이름|명)|친근[ \t]*이름)[ \t]*\}|모습|회원|아이|[가-힣]{1,4}(?:이님|님|이))(?:[ \t]*님)?(?![가-힣])[ \t]*(?:\*\*)?[ \t]*(?:\]|】)?[ \t]*(?:[:：][ \t]*|[ \t]*(?![가-힣]))/gmi,
+ /^[ \t]*(?:#{1,4}[ \t]*)?(?:\[|【)?[ \t]*(?:\*\*)?[ \t]*오늘의[ \t]*[가-힣]{2,4}[ \t]*(?:\*\*)?[ \t]*(?:\]|】)?[ \t]*(?=\n|$)/gm
+];
 function cleanAbaSection(text:string){
  let t=text.replace(/\r\n?/g,'\n').trim();
  if(!t)return '';
- for(const title of ABA_PARENT_SECTIONS){
-  const escaped=title.split(/\s+/).map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('[ \\t]*');
-  const re=new RegExp('^[ \\t]*(?:#{1,4}[ \\t]*)?(?:\\[|【)?[ \\t]*(?:\\*\\*)?[ \\t]*'+escaped+'[ \\t]*(?:\\*\\*)?[ \\t]*(?:\\]|】)?[ \\t]*(?:[:：][ \\t]*|[ \\t]*(?![가-힣]))','gm');
-  t=t.replace(re,'');
- }
+ for(const re of ABA_SECTION_TITLE_PATTERNS)t=t.replace(re,'');
  return t.replace(/\n[ \t]*\n(?:[ \t]*\n)+/g,'\n\n').trim();
 }
 function assembleAbaParent(facts:string[],meanings:string[],home:string,warnings:string[]){
@@ -81,9 +91,9 @@ function assembleAbaParent(facts:string[],meanings:string[],home:string,warnings
  const meaning=cleanAbaSection(meanings.filter(Boolean).join(' '));
  const homeText=cleanAbaSection(home);
  const parts:string[]=[];
- if(today)parts.push(`${ABA_PARENT_SECTIONS[0]}\n${today}`);else warnings.push('수중ABA 보호자 카톡의 "오늘의 모습" 파트 내용이 비어 있어요. 확인해 주세요.');
- if(meaning)parts.push(`${ABA_PARENT_SECTIONS[1]}\n${meaning}`);else warnings.push('수중ABA 보호자 카톡의 "수업의 의미" 파트 내용이 비어 있어요. 확인해 주세요.');
- if(homeText)parts.push(`${ABA_PARENT_SECTIONS[2]}\n${homeText}`);else warnings.push('수중ABA 보호자 카톡의 "집에서 함께해 주세요" 파트 내용이 비어 있어요. 확인해 주세요.');
+ if(today)parts.push(`${ABA_PARENT_SECTIONS[0]}\n${today}`);else warnings.push(`수중ABA 보호자 카톡의 "${ABA_SECTION_WARNING_LABELS[0]}" 파트 내용이 비어 있어요. 확인해 주세요.`);
+ if(meaning)parts.push(`${ABA_PARENT_SECTIONS[1]}\n${meaning}`);else warnings.push(`수중ABA 보호자 카톡의 "${ABA_SECTION_WARNING_LABELS[1]}" 파트 내용이 비어 있어요. 확인해 주세요.`);
+ if(homeText)parts.push(`${ABA_PARENT_SECTIONS[2]}\n${homeText}`);else warnings.push(`수중ABA 보호자 카톡의 "${ABA_SECTION_WARNING_LABELS[2]}" 파트 내용이 비어 있어요. 확인해 주세요.`);
  const parent=parts.join('\n\n');
  if(meaning&&meaning.split(/(?<=[.!?。])\s+|\n+/).filter(Boolean).length<2)warnings.push('수중ABA 보호자 카톡의 "수업의 의미" 파트가 짧아요. 해석을 2문장 이상으로 충분히 담았는지 검토해 주세요.');
  const jargon=parent.match(ABA_PARENT_JARGON);

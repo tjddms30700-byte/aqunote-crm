@@ -30,7 +30,8 @@ let n=0;const ok=(name)=>console.log('PASS',++n,name);
  assert.ok(genCalls[1].system.includes('자동 보정 요청'));
  assert.deepEqual(genCalls[1].opts,{onlyProvider:'openai'});
  assert.ok(out.parent_message.includes('발차기 3회'));
- assert.ok(out.parent_message.includes('오늘의 모습')&&out.parent_message.includes('수업의 의미')&&out.parent_message.includes('집에서 함께해 주세요'));
+ assert.ok(out.parent_message.startsWith('오늘의 하은이\n')&&out.parent_message.includes('수업의 의미')&&out.parent_message.includes('집에서 함께해 주세요'));
+ assert.equal(out.parent_message.includes('{{MEMBER_NAME}}'),false);
  assert.ok(out.auto_saved);
  ok('server corrective retry after JSON parse error');
 

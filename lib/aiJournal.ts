@@ -209,7 +209,7 @@ JSON 객체 하나만 출력한다. 필드: tags(오늘 실제 활동 태그 1~7
 ordered_units는 입력 memo_units와 같은 개수·같은 index·같은 순서로 만든다. 각 단위의 paragraph에는 그 활동의 사실 서술, clinical_meaning에는 전문 설명 2~3문장을 둔다. home_coaching에는 가정 연계와 부모 반응 말 예시를 둔다.`;
 const ABA_OUTPUT_RULES=`[출력 JSON — 서버가 3파트 제목으로 조립]
 JSON 객체 하나만 출력한다. 필드: tags(오늘 실제 활동 태그 1~7개), ordered_units(배열 — 각 항목 {"index":정수,"paragraph":"...","clinical_meaning":"..."}, 입력 memo_units와 같은 개수·같은 index·같은 순서), home_coaching(문자열), clinical_record({"S":"...","O":"...","A":"...","P":"..."} 객체, 네 필드 모두 비어 있지 않은 문자열).
-서버가 ordered_units의 paragraph를 순서대로 이어 붙여 '오늘의 모습' 파트를, clinical_meaning을 모아 '수업의 의미' 파트를, home_coaching으로 '집에서 함께해 주세요' 파트를 각각의 제목 아래에 배치한다. 세 파트 제목과 번호(1·2·3, ①②③, •, -)는 JSON 문자열 안에 직접 쓰지 않는다. 단위별 paragraph·clinical_meaning은 이어 붙였을 때 중복이나 어색한 끊김 없이 한 편의 글로 읽히도록 쓴다.`;
+서버가 ordered_units의 paragraph를 순서대로 이어 붙여 '오늘의 ${JOURNAL_MEMBER_TOKEN}' 파트를, clinical_meaning을 모아 '수업의 의미' 파트를, home_coaching으로 '집에서 함께해 주세요' 파트를 각각의 제목 아래에 배치한다. 첫 제목은 '오늘의 ${JOURNAL_MEMBER_TOKEN}' 형태로 서버가 회원 이름(아동은 친근한 이름)을 자동으로 채운다. 세 파트 제목과 번호(1·2·3, ①②③, •, -)는 JSON 문자열 안에 직접 쓰지 않는다. 단위별 paragraph·clinical_meaning은 이어 붙였을 때 중복이나 어색한 끊김 없이 한 편의 글로 읽히도록 쓴다.`;
 export function journalPrompt(style:JournalStyle,track:string,child:boolean){
  if(style==='C')return oralJournalPrompt(child)+`\n\n${ORDERED_OUTPUT_RULES}`;
  const styleBlock=style==='A'?sensoryIntegrationPrompt(child):style==='B'?aquaticRehabPrompt(child):aquaticAbaPrompt(child);
