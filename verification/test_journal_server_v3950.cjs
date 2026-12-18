@@ -51,6 +51,33 @@ let n=0;const ok=(name)=>console.log('PASS',++n,name);
  assert.ok(out.quality.warnings.some(w=>w.includes('수중재활(B) 코드로 저장')));
  ok('style D constraint fallback to B on checkpoint and result save');
 
+ // 3-b) style D Korean custom RPC exception (P0001 '원문 저장 정보를 확인해주세요.'): fallback to B, prompt stays D
+ flowCalls=[];
+ dbMock=makeDb({ai_journal_claim:()=>({error:null}),journal_single_flow_3925:(a)=>{flowCalls.push(a.p_style);if(a.p_style==='D')return {error:{code:'P0001',message:'원문 저장 정보를 확인해주세요.'}};return {data:{session_id:'s1',raw_memo:a.p_source},error:null};}});
+ genCalls=[];genImpl=()=>({provider:'openai',data:okData});
+ res=await handleAiJournal(req());out=await res.json();
+ assert.equal(res.status,200,JSON.stringify(out));
+ assert.deepEqual(flowCalls,['D','B','D','B']);
+ assert.ok(out.quality.warnings.some(w=>w.includes('수중재활(B) 코드로 저장')));
+ assert.ok(genCalls[0].system.includes('ABC 분석')&&genCalls[0].system.includes('과제분석'));
+ ok('Korean custom style exception falls back to B while prompt stays ABA(D)');
+
+ // 3-c) unrelated Korean error must not fall back to B
+ flowCalls=[];
+ dbMock=makeDb({journal_single_flow_3925:(a)=>{flowCalls.push(a.p_style);return {error:{code:'P0001',message:'로그인이 만료되었습니다. 다시 로그인해주세요.'}};}});
+ genCalls=[];genImpl=()=>({provider:'openai',data:okData});
+ res=await handleAiJournal(req());out=await res.json();
+ assert.equal(res.status,503);assert.equal(out.code,'AI_SOURCE_SAVE');assert.deepEqual(flowCalls,['D']);assert.equal(genCalls.length,0);
+ ok('non-style Korean error does not trigger B fallback');
+
+ // 3-d) Korean memo-length error must not fall back to B
+ flowCalls=[];
+ dbMock=makeDb({journal_single_flow_3925:(a)=>{flowCalls.push(a.p_style);return {error:{code:'P0001',message:'메모 길이가 4000자를 초과했습니다.'}};}});
+ genCalls=[];genImpl=()=>({provider:'openai',data:okData});
+ res=await handleAiJournal(req());out=await res.json();
+ assert.equal(res.status,503);assert.equal(out.code,'AI_SOURCE_SAVE');assert.deepEqual(flowCalls,['D']);
+ ok('memo length error does not trigger B fallback');
+
  // 4) refusal -> immediate fail, no retry
  dbMock=makeDb();genCalls=[];genImpl=()=>({provider:'openai',data:{choices:[{finish_reason:'stop',message:{refusal:'no',content:null}}]}});
  res=await handleAiJournal(req());out=await res.json();

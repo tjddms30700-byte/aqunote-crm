@@ -20,6 +20,8 @@ ok('style C uses oral prompt + ordered contract',()=>{assert.ok(pC.includes('연
 ok('styles differ',()=>{assert.notEqual(pA,pB);assert.notEqual(pB,pD)});
 ok('JOURNAL_STYLES includes D label',()=>{assert.equal(J.JOURNAL_STYLES.find(x=>x.value==='D').label,'🧩 수중ABA형 (행동분석·전문)')});
 ok('style helpers',()=>{assert.equal(J.storedStyleFallback('D'),'B');assert.equal(J.isJournalStyle('D'),true);assert.equal(J.isJournalStyle('X'),false);assert.equal(J.isStyleConstraintError({code:'23514'}),true);assert.equal(J.isStyleConstraintError({message:'violates check constraint "x_style_check"'}),true);assert.equal(J.isStyleConstraintError({code:'42501',message:'permission denied'}),false)});
+ok('style constraint recognizes Korean custom RPC exceptions',()=>{for(const message of ['원문 저장 정보를 확인해주세요.','저장 정보를 확인해주세요.','문체 정보를 확인해주세요.','문체 값이 올바르지 않습니다.','p_style 값이 허용되지 않았습니다.'])assert.equal(J.isStyleConstraintError({code:'P0001',message}),true,message)});
+ok('style constraint ignores unrelated Korean errors',()=>{for(const message of ['로그인이 만료되었습니다. 다시 로그인해주세요.','권한이 없습니다.','메모 길이는 4000자를 초과할 수 없습니다.','원문 저장 중 알 수 없는 오류가 발생했습니다.'])assert.equal(J.isStyleConstraintError({code:'P0001',message}),false,message)});
 ok('finalizeParentMessage strips emoji for D',()=>{assert.equal(J.finalizeParentMessage('오늘 😊 수업 잘했어요 ✨','김하은','D',true).includes('😊'),false)});
 
 // --- normalizeSoapDetailed

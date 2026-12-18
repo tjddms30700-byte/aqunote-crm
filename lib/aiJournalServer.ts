@@ -75,6 +75,8 @@ export async function handleAiJournal(req:NextRequest,diagnostic_id=randomUUID()
   if(lessonTrack(ctx.track)==='ground'&&style!=='C')return reply({error:'지상재활은 AI로 가공하지 않습니다. 원문 저장을 이용해주세요.',code:'GROUND_RAW_ONLY'},409);
   if(b.save_key&&!UUID.test(b.save_key))return reply({error:'저장 식별자를 확인해주세요.'},400);
   // DB의 style CHECK 제약이 아직 D를 허용하지 않으면 B(수중재활)로 대신 저장해 저장 실패를 막는다.
+  // 23514 뿐 아니라 RPC가 커스텀 한글 예외('원문 저장 정보를 확인해주세요.' 등)를 돌려도 checkpoint·결과 저장을 각각 1회 B로 재시도한다.
+  // 여기서 바뀌는 건 저장 코드(p_style)뿐이며, AI 프롬프트·생성은 요청한 b.style('D' 수중ABA) 그대로 유지한다.
   const saveFlow=async(args:any)=>{
    let r=await db.rpc('journal_single_flow_3925',args);
    if(r.error&&args?.p_style==='D'&&isStyleConstraintError(r.error)){

@@ -12,7 +12,17 @@ export const JOURNAL_STYLES = [
 export function isJournalStyle(v:unknown):v is JournalStyle{return v==='A'||v==='B'||v==='C'||v==='D';}
 // Supabase style CHECK 제약이 아직 'A','B','C'만 허용할 때 'D' 대신 저장할 호환 코드.
 export function storedStyleFallback(style:JournalStyle):JournalStyle{return style==='D'?'B':style;}
-export function isStyleConstraintError(error:any){const code=String(error?.code||'');const msg=`${error?.message||''} ${error?.details||''}`;return code==='23514'||(/style/i.test(msg)&&/(check|violat|invalid|not allowed|unsupported|허용|지원하지|올바르지)/i.test(msg))||/invalid input value for enum/i.test(msg);}
+// Supabase RPC가 style CHECK(23514) 대신 커스텀 한글 예외(예: '원문 저장 정보를 확인해주세요.', '문체 정보를 확인해주세요.', 'p_style ...')를
+// raise exception(P0001)으로 돌려보내는 경우도 D→B 대체 저장 대상으로 본다. 로그인·권한·메모 길이 등 명백히 다른 오류는 제외한다.
+const STYLE_ERROR_EXCLUDE=/로그인|로그아웃|인증|세션|토큰|권한|만료|접근\s*거부|permission|unauthorized|forbidden|jwt|not\s*authorized|too\s*long|length|길이|용량|크기|초과/i;
+export function isStyleConstraintError(error:any){
+ const code=String(error?.code||'');
+ const msg=`${error?.message||''} ${error?.details||''}`;
+ if(code==='23514'||/invalid input value for enum/i.test(msg))return true;
+ if(/style/i.test(msg)&&/(check|violat|invalid|not allowed|unsupported|허용|지원하지|올바르지)/i.test(msg))return true;
+ if(STYLE_ERROR_EXCLUDE.test(msg))return false;
+ return /(?:원문\s*)?저장\s*정보를\s*확인|문체|p_style/i.test(msg);
+}
 export const JOURNAL_PLACEHOLDER='진행한 순서대로 적어주세요. 활동·도구·좌우 차이·도움 정도·아이 발화·수치·마무리를 빠짐없이 입력하면 그 순서를 유지해요.';
 export const JOURNAL_PLACEHOLDER_ABA='진행한 순서대로 활동·촉구(신체/모델링/시각/언어)·반응·강화·다음 계획까지 적어주세요. ABC와 과제분석 관점으로 풀어 써요.';
 export const STANDARD_TAGS=['물 적응·호흡 조절','숨 참기·잠수 놀이','균형 잡기 훈련','코어 안정화 운동','과제 집중력 훈련','수중보행','관절가동 훈련','감각통합','고유수용감각 활동','전정감각 자극','도수이완','보행교정','충격파케어','소근육 조작 활동','의사소통·상호작용','또래 순서·협동 활동','호흡 조절','근력 강화 운동','스트레칭·유연성 개선','작업치료/연하재활 · 구강기능','작업치료/연하재활 · 연하 반사','과제분석·촉구 지원','행동기능(ABC) 관찰','강화·대체행동 지도','유지·일반화 점검'];
