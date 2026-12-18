@@ -1,7 +1,7 @@
-// Parent-message rules for aquatic styles A/B only. Does not rewrite SOAP or the source memo.
+// Parent-message rules for aquatic styles A/B/D. Does not rewrite SOAP or the source memo.
 export function aquaticParentRules3908(child:boolean){return `
 [수중 알림장 v3.90.8 — 아래 세 원칙은 일반 문체/분량 지시보다 우선]
-적용 대상은 수중 문체 A/B의 parent_message다. 연하 문체 C와 지상 원문 저장에는 적용하지 않는다. SOAP와 활동 태그는 실제 관찰 기준을 유지한다.
+적용 대상은 수중 문체 A/B/D의 parent_message다. 연하 문체 C와 지상 원문 저장에는 적용하지 않는다. SOAP와 활동 태그는 실제 관찰 기준을 유지한다.
 
 [1. 물 효과는 본문 전체에서 최대 1회]
 부력·정수압·수압·물의 저항·유체 저항·수중 감각 이완 등 '수중 환경의 이점/기전'을 설명하는 대목은 전체 카톡 알림장을 통틀어 한 문장, 한 곳에서만 짧게 쓴다. 필요하고 오늘 메모의 근거가 있을 때 가장 자연스러운 문맥 1곳을 선택한다. 근거가 없거나 글에 불필요하면 0회로 생략한다. 단 1회를 채우려고 효과를 만들지 않는다.
