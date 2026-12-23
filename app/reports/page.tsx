@@ -10,6 +10,7 @@ import { useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { analyzeSessions, detectBehaviors, recommendIepGoals, summarizeWeekly } from "@/lib/sessionAnalyzer";
 import HomeButton from "@/components/HomeButton";
+import SessionExcelExport from "@/components/SessionExcelExport";
 import { FileText, Download, User, Calendar, Printer, Loader2, ClipboardList, Search } from "lucide-react";
 
 // v3.20.21: 직원용/회원용 양식 라이브러리 (v3.20.35: 4종 신규 보강 서식 추가)
@@ -345,6 +346,7 @@ function ReportsPage() {
 
       {topTab === "forms" && <section className="rounded-xl border bg-white p-4"><p className="mb-3 text-sm">계약서 탭에서 문서를 열고, 내용을 확인한 뒤 기기에서 직접 서명하세요.</p><a className="font-semibold underline" href="/contracts">계약서 탭 열기</a><ul className="mt-3 list-disc pl-5 text-sm">{ACTIVE_CONTRACT_TYPES.map(t=><li key={t.v}>{t.l}</li>)}</ul></section>}
 
+      {topTab === "report" && <SessionExcelExport/>}
       {topTab === "report" && (
       <div className="bg-white/90 backdrop-blur rounded-3xl shadow-sm ring-1 ring-slate-200/70 p-5 md:p-6 mb-5">
         {/* 보고서 종류 */}
