@@ -11,6 +11,7 @@ import { supabase } from "@/lib/supabase";
 import { analyzeSessions, detectBehaviors, recommendIepGoals, summarizeWeekly } from "@/lib/sessionAnalyzer";
 import HomeButton from "@/components/HomeButton";
 import SessionExcelExport from "@/components/SessionExcelExport";
+import {readCalendarPages} from "@/lib/calendarReadModel";
 import { FileText, Download, User, Calendar, Printer, Loader2, ClipboardList, Search } from "lucide-react";
 
 // v3.20.21: 직원용/회원용 양식 라이브러리 (v3.20.35: 4종 신규 보강 서식 추가)
@@ -18,6 +19,7 @@ const STAFF_FORMS=ACTIVE_CONTRACT_TYPES.filter(t=>t.cat==='staff').map(t=>({v:t.
 const MEMBER_FORMS=ACTIVE_CONTRACT_TYPES.filter(t=>t.cat==='member').map(t=>({v:t.v,label:t.l,desc:'센터 기기에서 직접 작성·서명'}));
 
 const REPORT_TYPES = [
+  { v: "excel", label: "세션기록 엑셀 내보내기", desc: "회원과 연도를 선택해 세션기록 다운로드" },
   { v: "yearly", label: "📅 연간 성장보고서", desc: "선택 연도의 전체 일지·성장 흐름 종합 분석" },
   { v: "closure", label: "🎓 종결 종합보고서", desc: "첫 등록부터 종결 또는 현재까지 전체 누적 분석" },
 ];
@@ -66,8 +68,12 @@ export default function ReportsPageWrapper() {
 
 function ReportsPage() {
   const [members, setMembers] = useState<any[]>([]);
+  const [exportMembers,setExportMembers]=useState<any[]>([]);
+  const [exportMembersError,setExportMembersError]=useState("");
+  const [exportMember,setExportMember]=useState("");
   const [staffList, setStaffList] = useState<any[]>([]);
   const [type, setType] = useState<string>("yearly");
+  useEffect(()=>{if(type!=="excel")return;let live=true;setExportMembersError("");setExportMembers([]);(async()=>{try{const {data,error}=await supabase.auth.getSession();if(error||!data.session)throw Error("직원 계정으로 다시 로그인해주세요.");const auth=data.session.access_token;const rows=await readCalendarPages((a,b)=>supabase.from("members").select("id,name,member_type,phone").is("deleted_at",null).order("name").order("id").range(a,b).setHeader("Authorization",`Bearer ${auth}`));if(live)setExportMembers(rows);}catch(e:any){if(live)setExportMembersError(e.message);}})();return()=>{live=false;};},[type]);
   // ✅ v3.46.4: 연간 보고서를 선택하면 한국 시간 기준 해당 연도 전체로 설정
   // (이 useEffect는 아래 selectedMember 선언 다음에 삽입되어야 하지만, 훅 순서 유지를 위해 이 위치는 정의만)
   const [selectedMember, setSelectedMember] = useState<string>("");
@@ -346,7 +352,6 @@ function ReportsPage() {
 
       {topTab === "forms" && <section className="rounded-xl border bg-white p-4"><p className="mb-3 text-sm">계약서 탭에서 문서를 열고, 내용을 확인한 뒤 기기에서 직접 서명하세요.</p><a className="font-semibold underline" href="/contracts">계약서 탭 열기</a><ul className="mt-3 list-disc pl-5 text-sm">{ACTIVE_CONTRACT_TYPES.map(t=><li key={t.v}>{t.l}</li>)}</ul></section>}
 
-      {topTab === "report" && <SessionExcelExport/>}
       {topTab === "report" && (
       <div className="bg-white/90 backdrop-blur rounded-3xl shadow-sm ring-1 ring-slate-200/70 p-5 md:p-6 mb-5">
         {/* 보고서 종류 */}
@@ -369,18 +374,19 @@ function ReportsPage() {
             <label className="text-xs font-semibold text-slate-500 mb-1 block">회원</label>
             {/* ✅ v3.46.3: 검색 가능한 회원 콤보박스 */}
             <MemberSearchSelect
-              members={members as any}
-              value={selectedMember}
-              onChange={setSelectedMember}
+              members={(type==="excel"?exportMembers:members) as any}
+              value={type==="excel"?exportMember:selectedMember}
+              onChange={type==="excel"?setExportMember:setSelectedMember}
               placeholder="이름/전화번호로 검색..."
             />
           </div>
-          {type==='yearly'?<><div><label className="text-xs font-semibold text-slate-500 mb-1 block">연도</label><select aria-label="연간 보고서 연도" value={startDate.slice(0,4)} onChange={e=>{setStartDate(e.target.value+'-01-01');setEndDate(e.target.value+'-12-31');}} className="w-full rounded-xl border border-slate-200 p-2">{Array.from({length:new Date().getFullYear()-1899},(_,i)=>new Date().getFullYear()-i).map(y=><option key={y} value={y}>{y}년</option>)}</select></div><div className="flex items-end text-xs text-slate-600">{startDate.slice(0,4)}년 1월 1일~12월 31일 전체 기록</div></>:<div className="md:col-span-2 rounded-xl border border-sky-100 bg-sky-50 p-3 text-xs text-slate-700">최초 등록·수업 기록부터 명시된 종결일(없으면 현재)까지 자동 조회합니다. 이전 연도도 모두 포함하며 기간은 보고서 상단에 표시됩니다.</div>}
+          {(type==='yearly'||type==='excel')?<><div><label className="text-xs font-semibold text-slate-500 mb-1 block">연도</label><select aria-label="보고서 및 내보내기 연도" value={startDate.slice(0,4)} onChange={e=>{setStartDate(e.target.value+'-01-01');setEndDate(e.target.value+'-12-31');}} className="w-full rounded-xl border border-slate-200 p-2">{Array.from({length:new Date().getFullYear()-1899},(_,i)=>new Date().getFullYear()-i).map(y=><option key={y} value={y}>{y}년</option>)}</select></div><div className="flex items-end text-xs text-slate-600">{startDate.slice(0,4)}년 1월 1일~12월 31일 전체 기록</div></>:<div className="md:col-span-2 rounded-xl border border-sky-100 bg-sky-50 p-3 text-xs text-slate-700">최초 등록·수업 기록부터 명시된 종결일(없으면 현재)까지 자동 조회합니다. 이전 연도도 모두 포함하며 기간은 보고서 상단에 표시됩니다.</div>}
 
         </div>
 
         {/* ✅ v3.46.0: 연간/종결은 GrowthReportPanel로 자동 렌더 (버튼 불필요) */}
-        {(type === "yearly" || type === "closure") ? (
+        {type === "excel" && exportMembersError && <p role="alert" className="mb-2 text-sm text-rose-700">회원 목록 조회 실패: {exportMembersError}</p>}
+        {type === "excel" ? <SessionExcelExport key={exportMember+startDate.slice(0,4)} member={exportMembers.find(m=>m.id===exportMember)} year={startDate.slice(0,4)}/> : (type === "yearly" || type === "closure") ? (
           <div className="text-[11px] text-indigo-700 bg-gradient-to-r from-sky-50 via-indigo-50/60 to-purple-50/40 border border-indigo-200/60 rounded-2xl p-3.5 text-center shadow-sm">
             💡 회원을 선택하면 아래에 <b>성장보고서</b>가 자동 생성됩니다.
             AI 코멘트 초안이 자동 작성되며, 치료사가 직접 편집 후 <b>PDF 다운로드</b>·<b>인쇄</b>가 가능합니다.

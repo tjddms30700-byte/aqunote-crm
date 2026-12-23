@@ -1,4 +1,3 @@
-export const REPORT_2026_NAMES=['김서윤','박수윤','박지훈','박찬율','박채은','서가온','서지용','신주은','이상혁','천예주','허유건','홍지우','황다인'];
 export type ExportMember={id:string;name:string};
 const keys=['notes','soap_note','clinical_record','memo','notes_short','raw_memo','ai_source_memo','kakao_draft','parent_message','parentMessage','kakao','kakao_message','kakao_text','soapNote','rawMemo','raw_memo_text','source_memo','ai_parent_message','soap_text','original_memo','comment','content','text','raw_text','raw','description','summary','soap'];
 function plain(x:any):string {if(typeof x==='string')return x;if(x&&typeof x==='object'&&!Array.isArray(x))return ['S','O','A','P'].filter(k=>typeof x[k]==='string'&&x[k].trim()).map(k=>`${k}: ${x[k]}`).join('\n');return '';}
