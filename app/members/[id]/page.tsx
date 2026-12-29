@@ -1929,6 +1929,29 @@ function MemberHistoryPanel({ memberId }: { memberId: string }) {
   const [slots, setSlots] = useState<any[]>([]);
   const [refunds, setRefunds] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [resyncing, setResyncing] = useState(false);
+
+  async function resyncUsage() {
+    if (resyncing) return;
+    setResyncing(true);
+    try {
+      const {data:{session}} = await supabase.auth.getSession();
+      if (!session) throw new Error('직원 계정으로 로그인해주세요.');
+      const run = async (apply:boolean) => {
+        const {data,error} = await supabase.rpc('member_usage_resync_3971',{p_member:memberId,p_apply:apply}).setHeader('Authorization',`Bearer ${session.access_token}`);
+        if (error) throw new Error(['PGRST202','42883'].includes(error.code) ? '완료 기준 재계산 설치 SQL을 먼저 적용해주세요.' : error.message);
+        return data;
+      };
+      const preview=await run(false);
+      const summary=`정산 가능 ${preview.eligible}건 · 기존 차감 유지 ${preview.preserved}건\n증빙 확인 필요 ${preview.review}건 · 사용 가능 회원권 없음 ${preview.no_membership}건`;
+      if (!preview.eligible) { alert(summary); return; }
+      if (!confirm(`${summary}\n\n정산 가능으로 분류된 수업만 지금 반영합니다.`)) return;
+      const result=await run(true);
+      await loadAll();
+      alert(`반영 ${result.applied}건 · 증빙 확인 필요 ${result.review}건 · 사용 가능 회원권 없음 ${result.no_membership}건`);
+    } catch (e:any) { alert(e?.message || '회원권 재계산을 완료하지 못했습니다.'); }
+    finally { setResyncing(false); }
+  }
 
   useEffect(() => { loadAll(); }, [memberId]);
 
@@ -2017,6 +2040,7 @@ function MemberHistoryPanel({ memberId }: { memberId: string }) {
       <div>
         <div className="flex items-center justify-between mb-2">
           <h4 className="font-bold text-slate-900 flex items-center gap-1">🎫 회원권 이력 ({memberships.length}건)</h4>
+          <button type="button" disabled={resyncing} onClick={resyncUsage} className="rounded-lg border border-indigo-200 px-2 py-1 text-xs text-indigo-700 disabled:opacity-50">{resyncing ? '재계산 중…' : '🔄 완료 기준 잔여 재계산'}</button>
           <span className="text-[11px] text-slate-500">출석·노쇼 1회 차감 · 취소·병결·이월 전환 시 기존 차감 복원</span>
           {/* ✅ v3.48.2: 종결 오분류 복구 - 유효기간 내 + 잔여>0 인데 cancelled된 회원권을 활성으로 복구 */}
           {memberships.some((m: any) => m.status === "cancelled" && remainingOf(m) > 0 && (!m.end_date || m.end_date >= new Date().toISOString().slice(0, 10))) && (
