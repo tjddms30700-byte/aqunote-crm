@@ -1,14 +1,14 @@
 "use client";
 // ═══════════════════════════════════════════════════════════════
-// 🎯 v3.36.0 보강 트래킹 & 자동 차감 시스템 UI 컴포넌트
+//  v3.36.0 보강 트래킹 & 자동 차감 시스템 UI 컴포넌트
 // - 결석 유형/고지시간 필수 입력
 // - 만료일 = 결석일 + 30일 자동 계산
 // - 4단계 상태 트래킹 (대기/예약완료/완료/소멸)
 // ═══════════════════════════════════════════════════════════════
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { Calendar, AlertTriangle, CheckCircle2, Clock, XCircle, Trash2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, Plus, XCircle, Trash2 } from "lucide-react";
 
 type MakeupRecord = {
   id: string;
@@ -24,27 +24,16 @@ type MakeupRecord = {
   status: string;
 };
 
-const STATUS_META: Record<string, { label: string; color: string; icon: any }> = {
-  pending:   { label: "🕒 보강 대기",       color: "bg-amber-100 text-amber-800 border-amber-300", icon: Clock },
-  reserved:  { label: "📅 보강 예약 완료",  color: "bg-blue-100 text-blue-800 border-blue-300", icon: Calendar },
-  completed: { label: "✅ 보강 완료",       color: "bg-emerald-100 text-emerald-800 border-emerald-300", icon: CheckCircle2 },
-  expired:   { label: "⏰ 기한 만료 소멸",   color: "bg-slate-200 text-slate-700 border-slate-300", icon: XCircle },
-  waived:    { label: "❌ 보강 불가",       color: "bg-rose-100 text-rose-800 border-rose-300", icon: AlertTriangle },
-};
-
-function daysUntil(dateStr: string): number {
-  const target = new Date(dateStr + "T00:00:00");
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return Math.ceil((target.getTime() - today.getTime()) / 86400000);
-}
-
-export default function MakeupTrackingPanel({ memberId, memberName }: { memberId: string; memberName: string }) {
+const STATUS_META: Record<string,[string,string]> = {pending:['보강 대기','wait'],reserved:['예약 완료','good'],completed:['보강 완료','good'],expired:['소멸(기한 초과)','danger'],waived:['보강 불가','neutral']};
+const dayKst=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const dueIn=(deadline:string,today:string)=>Math.round((Date.parse(deadline+'T00:00:00Z')-Date.parse(today+'T00:00:00Z'))/86400000);
+export default function MakeupTrackingPanel({ memberId, memberName, onRecords }: { memberId: string; memberName: string; onRecords?:(rows:MakeupRecord[])=>void }) {
   const [records, setRecords] = useState<MakeupRecord[]>([]);
+  const [loadError,setLoadError]=useState(false);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [addForm, setAddForm] = useState({
-    absence_date: new Date().toISOString().slice(0, 10),
+    absence_date: dayKst(),
     absence_type: "sick" as "sick" | "personal",
     notification_time: "before_10am" as "before_10am" | "after_10am",
   });
@@ -60,18 +49,17 @@ export default function MakeupTrackingPanel({ memberId, memberName }: { memberId
       .is("deleted_at", null)
       .order("absence_date", { ascending: false });
     if (error) console.warn("[v3.36.0] makeup_history 조회 실패:", error.message);
+    setLoadError(Boolean(error));
     setRecords(data || []);
+    onRecords?.(data || []);
     setLoading(false);
     console.log(`[v3.36.0] 보강 이력 로드: ${(data || []).length}건`);
   }
 
-  const stats = useMemo(() => ({
-    pending: records.filter(r => r.status === "pending").length,
-    reserved: records.filter(r => r.status === "reserved").length,
-    completed: records.filter(r => r.status === "completed").length,
-    expired: records.filter(r => r.status === "expired").length,
-  }), [records]);
-
+  const today=dayKst();
+  const rows=records.map(r=>{const deadline=String(r.makeup_deadline||'').slice(0,10);return {...r,deadline, effective:['pending','reserved'].includes(r.status)&&deadline&&deadline<today?'expired':r.status};});
+  const current=rows.filter(r=>r.deadline>=today&&['pending','reserved'].includes(r.effective));
+  const past=rows.filter(r=>!current.includes(r));
   async function addAbsenceRecord() {
     setSaving(true);
     try {
@@ -80,7 +68,8 @@ export default function MakeupTrackingPanel({ memberId, memberName }: { memberId
       const ineligibleReason = isEligible ? null : "병결 - 오전 10시 이후 통보로 보강 불가";
 
       // 만료일 = 결석일 + 30일
-      const absenceDate = new Date(addForm.absence_date + "T00:00:00");
+      if (!addForm.absence_date) { alert("결석일을 선택해주세요."); return; }
+      const absenceDate = new Date(addForm.absence_date + "T00:00:00Z");
       const deadline = new Date(absenceDate.getTime() + 30 * 86400000).toISOString().slice(0, 10);
 
       const orgId = (await supabase.from("organizations").select("id").limit(1).single()).data?.id;
@@ -96,7 +85,7 @@ export default function MakeupTrackingPanel({ memberId, memberName }: { memberId
         status: isEligible ? "pending" : "waived",
       });
       if (error) { alert("저장 실패: " + error.message); return; }
-      alert(`✅ 결석 등록 완료\n\n${isEligible ? `📅 보강 만료일: ${deadline}` : `❌ 보강 불가: ${ineligibleReason}`}`);
+      alert(`✅ 결석 등록 완료\n\n${isEligible ? ` 보강 만료일: ${deadline}` : `❌ 보강 불가: ${ineligibleReason}`}`);
       setShowAddModal(false);
       await load();
     } finally {
@@ -129,122 +118,24 @@ export default function MakeupTrackingPanel({ memberId, memberName }: { memberId
     await load();
   }
 
-  if (loading) return <div className="text-center py-8 text-gray-500">로딩 중...</div>;
-
+  if (loading) return <p className="ca-muted">보강 기록을 불러오는 중입니다.</p>;
+  const item=(r:typeof rows[number])=>{const [label,tone]=STATUS_META[r.effective]||['확인 필요','neutral'];const d=dueIn(r.deadline,today);return <div className="ca-makeup-row" key={r.id}><div><strong>{r.absence_type==='sick'?'병결':'개인사정'} · {r.absence_date}</strong><p className="ca-muted">기한 {r.deadline||'미기록'}{r.effective==='pending'&&d>=0?` · ${d===0?'오늘까지':`D-${d}`}`:''}{r.makeup_scheduled_date?` · 예약 ${r.makeup_scheduled_date}`:''}</p>{r.ineligible_reason&&<p className="ca-muted">{r.ineligible_reason}</p>}</div><div className="ca-actions"><span className={`ca-badge ${tone}`}>{label}</span>{r.effective==='reserved'&&<button className="ca-icon ca-no-print" aria-label="보강 완료 처리" onClick={()=>markCompleted(r.id)}><CheckCircle2 size={16}/></button>}{current.includes(r)&&<button className="ca-icon ca-no-print" aria-label="보강 소멸 처리" onClick={()=>forceExpire(r.id)}><XCircle size={16}/></button>}<button className="ca-icon ca-no-print" aria-label="결석 기록 삭제" onClick={()=>deleteRecord(r.id)}><Trash2 size={16}/></button></div></div>};
   return (
-    <div className="space-y-4">
-      {/* KPI 4종 */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-        <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-center">
-          <div className="text-xs text-amber-700">🕒 보강 대기</div>
-          <div className="text-2xl font-bold text-amber-900">{stats.pending}</div>
-        </div>
-        <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-center">
-          <div className="text-xs text-blue-700">📅 예약 완료</div>
-          <div className="text-2xl font-bold text-blue-900">{stats.reserved}</div>
-        </div>
-        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-center">
-          <div className="text-xs text-emerald-700">✅ 보강 완료</div>
-          <div className="text-2xl font-bold text-emerald-900">{stats.completed}</div>
-        </div>
-        <div className="p-3 bg-slate-100 border border-slate-300 rounded-xl text-center">
-          <div className="text-xs text-slate-700">⏰ 소멸(차감)</div>
-          <div className="text-2xl font-bold text-slate-800">{stats.expired}</div>
-        </div>
-      </div>
-
-      {/* 결석 등록 버튼 */}
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-bold text-slate-800">📋 {memberName} 보강 이력 ({records.length})</h3>
-        <button onClick={() => setShowAddModal(true)}
-          className="px-3 py-1.5 bg-rose-500 hover:bg-rose-600 text-white text-xs rounded-lg font-medium">
-          + 결석 등록
-        </button>
-      </div>
-
-      {/* 이력 목록 */}
-      {records.length === 0 ? (
-        <div className="p-8 text-center text-gray-400 border-2 border-dashed border-gray-200 rounded-xl">
-          결석 기록이 없습니다. 결석 발생 시 위의 "결석 등록" 버튼을 눌러주세요.
-        </div>
-      ) : (
-        <div className="space-y-2">
-          {records.map(r => {
-            const meta = STATUS_META[r.status] || STATUS_META.pending;
-            const d = daysUntil(r.makeup_deadline);
-            const isUrgent = r.status === "pending" && d >= 0 && d <= 7;
-            return (
-              <div key={r.id} className={`p-3 rounded-xl border-2 ${meta.color} ${isUrgent ? "ring-2 ring-red-400" : ""}`}>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 mb-1">
-                      <span className="text-xs font-bold">{meta.label}</span>
-                      <span className={`text-[10px] px-2 py-0.5 rounded ${r.absence_type === "sick" ? "bg-red-200 text-red-800" : "bg-purple-200 text-purple-800"}`}>
-                        {r.absence_type === "sick" ? "🤒 병결" : "📝 개인사정"}
-                      </span>
-                      <span className={`text-[10px] px-2 py-0.5 rounded ${r.notification_time === "before_10am" ? "bg-green-200 text-green-800" : "bg-red-200 text-red-800"}`}>
-                        {r.notification_time === "before_10am" ? "⏰ 10시 이전" : "⚠️ 10시 이후"}
-                      </span>
-                    </div>
-                    <div className="text-sm font-semibold">📅 결석일: {r.absence_date}</div>
-                    <div className="text-xs mt-0.5">
-                      ⌛ 보강 만료: <span className={isUrgent ? "font-bold text-red-700" : ""}>{r.makeup_deadline}</span>
-                      {r.status === "pending" && d >= 0 && (
-                        <span className="ml-2 font-semibold">(D-{d})</span>
-                      )}
-                      {r.status === "pending" && d < 0 && (
-                        <span className="ml-2 font-semibold text-red-700">(기한 초과)</span>
-                      )}
-                    </div>
-                    {r.makeup_scheduled_date && (
-                      <div className="text-xs mt-0.5">📆 보강 예약일: {r.makeup_scheduled_date}</div>
-                    )}
-                    {r.makeup_completed_at && (
-                      <div className="text-xs mt-0.5">✔ 완료 시각: {new Date(r.makeup_completed_at).toLocaleString("ko-KR")}</div>
-                    )}
-                    {r.ineligible_reason && (
-                      <div className="text-xs mt-0.5 text-rose-700">🚫 {r.ineligible_reason}</div>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {r.status === "reserved" && (
-                      <button onClick={() => markCompleted(r.id)}
-                        title="보강 완료 처리"
-                        className="p-1.5 text-emerald-600 hover:bg-emerald-100 rounded">
-                        <CheckCircle2 className="w-4 h-4" />
-                      </button>
-                    )}
-                    {(r.status === "pending" || r.status === "reserved") && (
-                      <button onClick={() => forceExpire(r.id)}
-                        title="기한 만료 소멸 처리 (차감)"
-                        className="p-1.5 text-slate-600 hover:bg-slate-200 rounded">
-                        <XCircle className="w-4 h-4" />
-                      </button>
-                    )}
-                    <button onClick={() => deleteRecord(r.id)}
-                      title="삭제"
-                      className="p-1.5 text-red-500 hover:bg-red-50 rounded">
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
+    <div className="ca-card ca-makeup">
+      <div className="ca-between"><strong>대기 {current.filter(r=>r.effective==='pending').length}건{current.some(r=>r.effective==='reserved')?` · 예약 ${current.filter(r=>r.effective==='reserved').length}건`:''}</strong><button className="ca-button ca-no-print" onClick={()=>setShowAddModal(true)}><Plus size={14}/>결석 등록</button></div>
+      {loadError?<p className="ca-muted" role="alert">보강 이력을 불러오지 못했습니다.</p>:current.length?current.map(item):<p className="ca-muted">현재 유효한 보강이 없습니다.</p>}
+      {past.length>0&&<details className="ca-disclosure"><summary>지난 보강 이력 {past.length}건 보기 <ChevronDown size={16}/></summary><div className="ca-disclosure-content">{past.map(item)}</div></details>}
       {/* 결석 등록 모달 */}
       {showAddModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={() => setShowAddModal(false)}>
-          <div className="bg-white rounded-2xl p-6 max-w-md w-[92%] shadow-xl" onClick={e => e.stopPropagation()}>
+          <div className="ca-card ca-modal max-w-md w-[92%]" onClick={e => e.stopPropagation()}>
             <h3 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
               <AlertTriangle className="w-5 h-5 text-rose-500" /> 결석 등록
             </h3>
 
             {/* 결석일 */}
             <div className="mb-3">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">📅 결석일 (필수)</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1"> 결석일 (필수)</label>
               <input type="date"
                 value={addForm.absence_date}
                 onChange={e => setAddForm({ ...addForm, absence_date: e.target.value })}
@@ -253,17 +144,17 @@ export default function MakeupTrackingPanel({ memberId, memberName }: { memberId
 
             {/* 결석 유형 */}
             <div className="mb-3">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">🏷️ 결석 유형 (필수)</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1"> 결석 유형 (필수)</label>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   onClick={() => setAddForm({ ...addForm, absence_type: "sick" })}
-                  className={`py-2 rounded-lg border-2 text-sm font-semibold transition ${addForm.absence_type === "sick" ? "bg-red-100 border-red-500 text-red-800" : "bg-white border-slate-200 text-slate-600"}`}>
-                  🤒 병결
+                  className={`py-2 rounded-lg border-2 text-sm font-semibold transition ${addForm.absence_type === "sick" ? "bg-sky-50 border-red-500 text-red-800" : "bg-white border-slate-200 text-slate-600"}`}>
+                   병결
                 </button>
                 <button
                   onClick={() => setAddForm({ ...addForm, absence_type: "personal" })}
-                  className={`py-2 rounded-lg border-2 text-sm font-semibold transition ${addForm.absence_type === "personal" ? "bg-purple-100 border-purple-500 text-purple-800" : "bg-white border-slate-200 text-slate-600"}`}>
-                  📝 개인사정
+                  className={`py-2 rounded-lg border-2 text-sm font-semibold transition ${addForm.absence_type === "personal" ? "bg-sky-50 border-purple-500 text-purple-800" : "bg-white border-slate-200 text-slate-600"}`}>
+                   개인사정
                 </button>
               </div>
             </div>
@@ -277,27 +168,27 @@ export default function MakeupTrackingPanel({ memberId, memberName }: { memberId
               <div className="grid grid-cols-2 gap-2">
                 <button
                   onClick={() => setAddForm({ ...addForm, notification_time: "before_10am" })}
-                  className={`py-2 rounded-lg border-2 text-xs font-semibold transition ${addForm.notification_time === "before_10am" ? "bg-emerald-100 border-emerald-500 text-emerald-800" : "bg-white border-slate-200 text-slate-600"}`}>
+                  className={`py-2 rounded-lg border-2 text-xs font-semibold transition ${addForm.notification_time === "before_10am" ? "bg-sky-50 border-emerald-500 text-emerald-800" : "bg-white border-slate-200 text-slate-600"}`}>
                   ⏰ 오전 10시 이전
                 </button>
                 <button
                   onClick={() => setAddForm({ ...addForm, notification_time: "after_10am" })}
-                  className={`py-2 rounded-lg border-2 text-xs font-semibold transition ${addForm.notification_time === "after_10am" ? "bg-red-100 border-red-500 text-red-800" : "bg-white border-slate-200 text-slate-600"}`}>
-                  ⚠️ 오전 10시 이후
+                  className={`py-2 rounded-lg border-2 text-xs font-semibold transition ${addForm.notification_time === "after_10am" ? "bg-sky-50 border-red-500 text-red-800" : "bg-white border-slate-200 text-slate-600"}`}>
+                  ⚠ 오전 10시 이후
                 </button>
               </div>
               {addForm.absence_type === "sick" && addForm.notification_time === "after_10am" && (
-                <p className="mt-2 text-[11px] text-red-700 bg-red-50 p-2 rounded border border-red-200">
-                  🚫 병결 오전 10시 이후 통보는 <b>보강 불가</b> 자동 처리됩니다 (약관 제5조 2항).
+                <p className="mt-2 text-[11px] text-red-700 bg-sky-50 p-2 rounded border border-red-200">
+                   병결 오전 10시 이후 통보는 <b>보강 불가</b> 자동 처리됩니다 (약관 제5조 2항).
                 </p>
               )}
             </div>
 
             {/* 자동 계산 미리보기 */}
             <div className="mb-4 p-3 bg-slate-50 rounded-lg border border-slate-200">
-              <div className="text-xs text-slate-600">📆 <b>보강 만료일 자동 계산</b>: {addForm.absence_date} + 30일</div>
+              <div className="text-xs text-slate-600"> <b>보강 만료일 자동 계산</b>: {addForm.absence_date} + 30일</div>
               <div className="text-sm font-bold text-slate-800 mt-1">
-                → {new Date(new Date(addForm.absence_date).getTime() + 30 * 86400000).toISOString().slice(0, 10)}
+                {addForm.absence_date ? new Date(Date.parse(addForm.absence_date+"T00:00:00Z")+30*86400000).toISOString().slice(0,10) : "결석일을 선택해 주세요."}
               </div>
             </div>
 
@@ -308,7 +199,7 @@ export default function MakeupTrackingPanel({ memberId, memberName }: { memberId
                 취소
               </button>
               <button onClick={addAbsenceRecord} disabled={saving}
-                className="px-4 py-2 bg-rose-500 hover:bg-rose-600 text-white rounded-lg text-sm font-semibold disabled:opacity-50">
+                className="px-4 py-2 aqu-primary text-white rounded-lg text-sm font-semibold disabled:opacity-50">
                 {saving ? "저장 중..." : "결석 등록"}
               </button>
             </div>
@@ -318,7 +209,7 @@ export default function MakeupTrackingPanel({ memberId, memberName }: { memberId
 
       {/* 안내 문구 */}
       <div className="mt-2 p-3 bg-blue-50 rounded-lg text-[11px] text-blue-800 border border-blue-200">
-        💡 <b>약관 제5조</b>: 개인사정 결석은 1일 전 사전 고지, 병결은 당일 오전 10시 이전 통보 건에 한해 보강이 가능합니다.
+         <b>약관 제5조</b>: 개인사정 결석은 1일 전 사전 고지, 병결은 당일 오전 10시 이전 통보 건에 한해 보강이 가능합니다.
         보강은 결석일 + 30일 이내에 완료해야 하며, 기한 초과 시 자동 소멸(차감)됩니다.
         보강 예약 슬롯은 재변경이 불가능하며, 당일 결석 시 즉시 차감 처리됩니다.
       </div>

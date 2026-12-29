@@ -1,10 +1,10 @@
-:root{--aqu-bg:#F8FAFC;--aqu-card:#fff;--aqu-border:#E2E8F0;--aqu-primary:#0284C7;--aqu-primary-hover:#0369A1;--aqu-text:#334155;--aqu-heading:#0F172A;--aqu-muted:#64748B;--aqu-radius:12px;--aqu-shadow:0 1px 3px #0f172a0a}
+:root{--aqu-bg:#F8FAFC;--aqu-card:#fff;--aqu-border:#E2E8F0;--aqu-primary:#0284C7;--aqu-primary-hover:#0369A1;--aqu-text:#334155;--aqu-heading:#0F172A;--aqu-muted:#64748B;--aqu-radius:14px;--aqu-shadow:0 1px 2px rgba(15,23,42,.04)}
 body.aqu-ui{background:var(--aqu-bg)!important;color:var(--aqu-text);font-family:"Pretendard",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif!important;font-variant-numeric:tabular-nums}
 .aqu-ui input,.aqu-ui select,.aqu-ui textarea,.aqu-ui button,.aqu-ui table{font-family:inherit;font-variant-numeric:tabular-nums}
 .aqu-ui h1,.aqu-ui h2,.aqu-ui h3{color:var(--aqu-heading)}
 /* Scoped components only. Do not rewrite Tailwind utility colors, gradients, clipping,
    font sizes or semantic icons across the application. */
-.aqu-ui .aqu-panel{background:#fff;border:1px solid var(--aqu-border);border-radius:12px;box-shadow:var(--aqu-shadow)}
+.aqu-ui .aqu-panel{background:#fff;border:1px solid var(--aqu-border);border-radius:var(--aqu-radius);box-shadow:var(--aqu-shadow)}
 .aqu-ui .aqu-primary{background:#0284C7!important;color:#fff!important;border:1px solid #0284C7;border-radius:10px}
 .aqu-ui .aqu-primary:hover{background:#0369A1!important}
 .aqu-ui .aqu-primary-outline{color:#0369A1;background:#fff;border:1px solid #0284C7;border-radius:10px}
@@ -12,7 +12,7 @@ body.aqu-ui{background:var(--aqu-bg)!important;color:var(--aqu-text);font-family
 .aqu-ui .aqu-status{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border:1px solid #E2E8F0;border-radius:999px;background:#F1F5F9!important;color:#1E293B!important;font-size:11px;line-height:1.5;font-weight:600}
 .aqu-ui .aqu-status.is-open{background:#ECFDF5!important;color:#047857!important;border-color:#A7F3D0!important}
 .aqu-ui .aqu-status.is-waiting{background:#FFFBEB!important;color:#B45309!important;border-color:#FDE68A!important}
-.aqu-ui .aqu-status.is-danger{background:#FFF1F2!important;color:#BE123C!important;border-color:#FECDD3!important}
+.aqu-ui .aqu-status.is-danger{background:#FEF2F2!important;color:#BE123C!important;border-color:#FECDD3!important}
 .aqu-ui .aqu-panel{padding:18px}
 .aqu-ui .aqu-alert{border:1px solid #FDE68A;border-radius:12px;background:#FFFBEB!important;color:#92400E;padding:12px 14px;font-size:13px;line-height:1.8;margin:12px 0}
 .aqu-ui .aqu-primary-outline{border-color:#0284C7!important;color:#0369A1!important;background:#fff!important}
@@ -26,3 +26,28 @@ body.aqu-ui{background:var(--aqu-bg)!important;color:var(--aqu-text);font-family
 .aqu-application-menu>div:last-of-type{border-bottom:0}.aqu-application-menu strong{font-size:12px;flex:1}.aqu-application-menu button,.aqu-application-menu a{font-size:11px;padding:5px 7px;border:1px solid #E2E8F0;border-radius:8px}.aqu-application-menu p{font-size:11px;padding:8px;color:#0369A1}
 .report-v3870,.report-prose{font-family:Pretendard,system-ui,sans-serif!important}.report-prose{line-height:1.8!important}.report-v3870 .report-prose{white-space:pre-wrap}
 @media print{.aqu-application-links{display:none!important}.report-print-host *{box-shadow:none!important}}
+
+/* Clean Aqua Minimal: shared opt-in components */
+:root{--aqu-soft:#F0F9FF;--aqu-disabled:#94A3B8;--aqu-control-radius:10px;--aqu-pill-radius:9999px;--aqu-section-gap:22px;--aqu-card-padding:16px;--aqu-good-bg:#ECFDF5;--aqu-good-text:#047857;--aqu-wait-bg:#FFFBEB;--aqu-wait-text:#B45309;--aqu-danger-bg:#FEF2F2;--aqu-danger-text:#BE123C;--aqu-neutral-bg:#F1F5F9;--aqu-neutral-text:#64748B}
+.aqu-ui .ca-card{background:var(--aqu-card);border:1px solid var(--aqu-border);border-radius:var(--aqu-radius);padding:var(--aqu-card-padding);box-shadow:var(--aqu-shadow);min-width:0}
+.aqu-ui .ca-modal{max-height:92dvh;overflow:auto}
+.aqu-ui .ca-history{display:grid;gap:var(--aqu-section-gap);color:var(--aqu-text)}
+.aqu-ui .ca-history h4{font-weight:700;color:var(--aqu-heading);font-size:15px}
+.ca-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.aqu-ui .ca-kpi{padding:8px 12px}.ca-kpi>span{display:flex;align-items:center;gap:5px;color:var(--aqu-muted);font-size:11px}.ca-kpi>strong{display:block;font-size:18px;color:var(--aqu-heading)}.ca-kpi>strong.ca-highlight{color:var(--aqu-primary)}
+.ca-history-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--aqu-section-gap);align-items:start}.ca-history-column{display:grid;gap:var(--aqu-section-gap);min-width:0}.ca-section{display:grid;gap:9px;min-width:0}.ca-between,.ca-actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px}.ca-between{justify-content:space-between}.ca-muted{font-size:12px;color:var(--aqu-muted)}
+.ca-card-count{display:flex;align-items:center;gap:8px;color:var(--aqu-heading)}.ca-payment-list{margin-top:8px}.ca-payment{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:4px 0;font-size:12px}.ca-member-card>.ca-actions{margin-top:8px}
+.aqu-ui .ca-button,.aqu-ui .ca-icon{display:inline-flex;align-items:center;gap:5px;padding:5px 8px;background:white;color:var(--aqu-text);border:1px solid var(--aqu-border);border-radius:var(--aqu-control-radius);font-size:12px;min-height:30px}.aqu-ui .ca-button:hover,.aqu-ui .ca-button[aria-pressed=true],.aqu-ui .ca-icon:hover{background:var(--aqu-soft);color:var(--aqu-primary-hover)}.ca-button:disabled{opacity:.55}
+.ca-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:var(--aqu-pill-radius);font-size:11px;white-space:nowrap;background:var(--aqu-neutral-bg);color:var(--aqu-neutral-text)}.ca-badge.good{background:var(--aqu-good-bg);color:var(--aqu-good-text)}.ca-badge.wait{background:var(--aqu-wait-bg);color:var(--aqu-wait-text)}.ca-badge.danger{background:var(--aqu-danger-bg);color:var(--aqu-danger-text)}
+.ca-history svg,.ca-makeup svg{stroke-width:1.75;flex-shrink:0}.ca-disclosure{border:1px solid var(--aqu-border);border-radius:var(--aqu-control-radius);background:white}.ca-disclosure>summary{cursor:pointer;display:flex;align-items:center;justify-content:space-between;padding:8px 10px;font-size:12px;font-weight:600;list-style:none}.ca-disclosure>summary::-webkit-details-marker{display:none}.ca-disclosure[open]>summary>svg{transform:rotate(180deg)}.ca-disclosure-content{padding:8px;display:grid;gap:7px}
+.ca-event-list{max-height:355px;overflow-y:auto}.ca-event,.ca-makeup-row{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--aqu-border);min-width:0}.ca-makeup-row{justify-content:space-between}.ca-event-main{display:grid;flex:1;min-width:0;overflow-wrap:anywhere}.ca-event-main>strong,.ca-makeup-row strong{font-size:13px}.ca-event>svg{color:var(--aqu-muted)}.ca-tabs{display:flex;flex-wrap:wrap;gap:5px}.ca-makeup>.ca-muted,.ca-makeup>details{margin-top:8px}
+.aqu-ui .ca-calendar-slot{background:var(--aqu-card)!important;background-image:none!important;color:var(--aqu-text)!important;border-style:solid!important;border-width:1px 1px 1px 3px!important;border-top-color:var(--aqu-border)!important;border-right-color:var(--aqu-border)!important;border-bottom-color:var(--aqu-border)!important;border-left-color:var(--aqu-primary);box-shadow:none!important}
+@media(max-width:820px){.ca-history-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){.ca-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media print{.aqu-ui .ca-no-print,.ca-disclosure:not([open]){display:none!important}.ca-history-grid{display:block}.ca-history-grid>section{margin-top:12px}.ca-event-list{max-height:none;overflow:visible}.ca-member-card,.ca-event,.ca-kpi{break-inside:avoid}.aqu-ui .ca-card{box-shadow:none}}
+.aqu-ui .ca-workspace{background:var(--aqu-bg)}
+.aqu-ui .ca-workspace .aqu-card,.aqu-ui .ca-workspace .aqu-card-sm,.aqu-ui .consult-workspace .consult-summary-card{background:var(--aqu-card)!important;border:1px solid var(--aqu-border)!important;box-shadow:var(--aqu-shadow)!important;border-radius:var(--aqu-radius)!important}
+.aqu-ui .consult-workspace .consult-master-grid td .consult-master-slot{background:var(--aqu-card);border-color:var(--aqu-border);border-radius:var(--aqu-radius)}
+.aqu-ui .consult-workspace .consult-master-grid td .consult-master-slot.is-open{border-left:3px solid var(--aqu-primary)}
+.aqu-ui .consult-workspace .consult-master-grid td .consult-master-slot.is-closed{border-left:3px solid var(--aqu-disabled)}
+.aqu-ui .ca-journal-modal{border:1px solid var(--aqu-border);border-radius:var(--aqu-radius);background:var(--aqu-card);box-shadow:var(--aqu-shadow)}

@@ -37,7 +37,7 @@ import {
   Waves, ArrowLeft, User, Phone, MapPin, Calendar, AlertCircle,
   Activity, Award, MessageCircle, Save, Plus, Star, Trash2, Edit,
   Sparkles, Send, X, Copy, Check, Trash, FileText, Upload, Download, Eye, ExternalLink, RefreshCw,
-  Stethoscope, TrendingUp, Target as TargetIcon, BookOpen
+  Stethoscope, TrendingUp, Target as TargetIcon, BookOpen, CalendarDays, ChevronDown, CheckCircle2, CreditCard, RotateCcw, Ticket
 } from "lucide-react";
 import { computeAquaGrade, LEVEL_INFO, type AssessmentInput } from "@/lib/aqua-grading";
 
@@ -919,7 +919,7 @@ export default function MemberDetail() {
             </button>
           </div>
         </div>
-        <MemberClinicalSummary key={String(id)} memberId={String(id)}/>
+        <MemberClinicalSummary key={String(id)} memberId={String(id)} hideBalance={tab === "history"}/>
       </div>
 
       {/* ✅ v3.41.0: 지상재활 트랙(service_track='ground')이면 수중기능평가 / IEP·행동중재 탭 완전 숨김 */}
@@ -928,7 +928,7 @@ export default function MemberDetail() {
           const isGround = String((member as any)?.service_track || "").toLowerCase() === "ground";
           const allTabs = [
             { k: "info",          label: "📌 기본정보",           showFor: "all" },
-            { k: "history",       label: "💰 결제·회원권·출석",   showFor: "all" },
+            { k: "history",       label: "결제·회원권·출석",   showFor: "all" },
             { k: "assessment",    label: "🩺 수중기능평가",       showFor: "aqua" },
             { k: "sessions",      label: "📝 세션기록",           showFor: "all" },
             { k: "iep_behavior",  label: "🎯 IEP·행동중재",       showFor: "aqua" },
@@ -1252,19 +1252,7 @@ export default function MemberDetail() {
           );
         })()}
 
-        {tab === "history" && (
-          <div className="space-y-6">
-            <MemberHistoryPanel memberId={id as string} />
-            {/* ✅ v3.36.0: 보강 트래킹 패널 - 결석 등록/자동 차감/상태 관리 */}
-            <div className="aqu-card bg-white rounded-2xl border border-slate-200 p-4">
-              <h3 className="text-lg font-bold text-slate-800 mb-3 flex items-center gap-2">
-                🎯 보강 트래킹 · 자동 차감
-                <span className="text-[10px] font-normal text-slate-500">(약관 제5조 준수)</span>
-              </h3>
-              <MakeupTrackingPanel memberId={id as string} memberName={member?.name || ""} />
-            </div>
-          </div>
-        )}
+        {tab === "history" && <MemberHistoryPanel key={String(id)} memberId={String(id)} memberName={member?.name||''} />}
 
         {tab === "assessment" && (
           <AquaAssessmentPanel memberId={id as string} skills={skills} setSkills={setSkills} onSaveBasic={saveAssessment} />
@@ -1922,12 +1910,16 @@ function ScaleField({ label, max, v, onC }: any) {
 // ═══════════════════════════════════════════════════════════════
 // 💰 회원 결제·회원권·출석 통합 이력 패널
 // ═══════════════════════════════════════════════════════════════
-function MemberHistoryPanel({ memberId }: { memberId: string }) {
+function MemberHistoryPanel({ memberId, memberName }: { memberId: string; memberName: string }) {
   const [payments, setPayments] = useState<any[]>([]);
   const [memberships, setMemberships] = useState<any[]>([]);
   const [attendance, setAttendance] = useState<any[]>([]);
   const [slots, setSlots] = useState<any[]>([]);
   const [refunds, setRefunds] = useState<any[]>([]);
+  const [view,setView]=useState<'recent'|'future'|'all'>('recent');
+  const [shown,setShown]=useState(10);
+  const [makeupHistory,setMakeupHistory]=useState<any[]>([]);
+  const [historyError,setHistoryError]=useState(false);
   const [loading, setLoading] = useState(true);
   const [resyncing, setResyncing] = useState(false);
 
@@ -1980,6 +1972,7 @@ function MemberHistoryPanel({ memberId }: { memberId: string }) {
       supabase.from("schedule_slots").select("*").eq("member_id", memberId).is("deleted_at", null).order("event_date", { ascending: false }),
       supabase.from("refunds").select("*").eq("member_id", memberId).order("refunded_at", { ascending: false }),
     ]);
+    setHistoryError(Boolean(p.error||ms.error||at.error||sl.error||rf.error));
     setPayments(p.data || []);
     // v3.73.1: 조회는 읽기 전용. 과거 출석을 어떤 회원권에도 소급 배분하지 않는다.
     setMemberships(ms.data || []);
@@ -1993,416 +1986,84 @@ function MemberHistoryPanel({ memberId }: { memberId: string }) {
     setLoading(false);
   }
 
-  // 통계 계산
-  const totalPaid = payments.filter(p => p.status !== "cancelled").reduce((s, p) => s + (p.amount || 0), 0);
-  const totalRefunded = payments.reduce((s, p) => s + (p.refunded_amount || 0), 0);
-  const netPaid = totalPaid - totalRefunded;
-
-  const activeMemberships = memberships.filter(m => m.status !== "cancelled");
-  const totalSessions = activeMemberships.reduce((s, m) => s + totalOf(m), 0);
-  const usedSessions = activeMemberships.reduce((s, m) => s + (m.used_sessions || 0), 0);
-  const remainingSessions = activeMemberships.reduce((s, m) => s + displayRemaining(m), 0);  // ✅ v3.48.3: 음수 잔여 표시 방지 (예: -2회)
-
-  // ✅ v3.48.4: 완료 수업 중복 제거 (같은 날짜+시간대 1회만 카운트) - FIFO 재계산과 동일 기준
-  const doneKeySet = new Set<string>();
-  slots.forEach(s => {
-    const st = (s.status || "").toLowerCase();
-    if (!["done", "completed"].includes(st)) return;
-    const d = typeof s.event_date === "string" ? s.event_date.slice(0, 10) : "";
-    doneKeySet.add(`${d}|${s.time_slot || "-"}`);
-  });
-  const doneSlots = doneKeySet.size;
-  const noshowSlots = slots.filter(s => (s.status || "").toLowerCase() === "noshow").length;
-  const sickSlots = slots.filter(s => (s.status || "").toLowerCase() === "sick").length;
-  const cancelSlots = slots.filter(s => ["cancel", "cancelled"].includes((s.status || "").toLowerCase())).length;
-  const carryoverSlots = slots.filter(s => (s.status || "").toLowerCase() === "carryover").length;
-
-  if (loading) return <div className="text-center py-10 text-gray-400">로딩 중...</div>;
-
-  return (
-    <div className="space-y-5">
-      {/* 요약 카드 */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <StatCard icon="💰" label="누적 결제" val={`₩${netPaid.toLocaleString()}`}
-          sub={totalRefunded > 0 ? `환불 ₩${totalRefunded.toLocaleString()}` : ""} color="from-blue-500 to-cyan-500" />
-        <StatCard icon="🎫" label="회원권 잔여" val={`${remainingSessions}회`}
-          sub={`총 ${totalSessions}회 · 사용 ${usedSessions}회`} color="from-purple-500 to-pink-500" />
-        <StatCard icon="✅" label="완료 수업" val={`${doneSlots}회`}
-          sub={`노쇼 ${noshowSlots}회 · 병결 ${sickSlots}회`} color="from-green-500 to-emerald-500" />
-        <StatCard icon="📅" label="예약 이력" val={`${slots.length}건`}
-          sub={`취소 ${cancelSlots} · 이월 ${carryoverSlots}`} color="from-orange-500 to-red-500" />
-      </div>
-
-      {/* v3.23.1: 요일별 담당 강사 매핑 (MemberHistoryPanel scope 내부 - loadAll 사용 가능) */}
-      <StaffByDayEditor memberId={memberId} onSaved={loadAll} />
-
-      {/* 회원권 목록 */}
-      <div>
-        <div className="flex items-center justify-between mb-2">
-          <h4 className="font-bold text-slate-900 flex items-center gap-1">🎫 회원권 이력 ({memberships.length}건)</h4>
-          <button type="button" disabled={resyncing} onClick={resyncUsage} className="rounded-lg border border-indigo-200 px-2 py-1 text-xs text-indigo-700 disabled:opacity-50">{resyncing ? '재계산 중…' : '🔄 완료 기준 잔여 재계산'}</button>
-          <span className="text-[11px] text-slate-500">출석·노쇼 1회 차감 · 취소·병결·이월 전환 시 기존 차감 복원</span>
-          {/* ✅ v3.48.2: 종결 오분류 복구 - 유효기간 내 + 잔여>0 인데 cancelled된 회원권을 활성으로 복구 */}
-          {memberships.some((m: any) => m.status === "cancelled" && remainingOf(m) > 0 && (!m.end_date || m.end_date >= new Date().toISOString().slice(0, 10))) && (
-            <button
-              onClick={async () => {
-                const today = new Date().toISOString().slice(0, 10);
-                const targets = memberships.filter((m: any) => m.status === "cancelled" && remainingOf(m) > 0 && (!m.end_date || m.end_date >= today));
-                if (!confirm(`유효기간이 남았고 잔여가 있는데 '종결' 처리된 회원권 ${targets.length}건을 '활성'으로 복구합니다.\n진행할까요?`)) return;
-                for (const t of targets) {
-                  await supabase.from("memberships").update({ status: "active" }).eq("id", t.id);
-                }
-                alert(`✅ ${targets.length}건 활성 복구 완료`);
-                await loadAll();
-              }}
-              className="text-[11px] px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold hover:bg-emerald-100 transition">
-              ♻️ 종결 복구
-            </button>
-          )}
-        </div>
-        {memberships.length === 0 ? (
-          <div className="text-center py-6 text-gray-400 text-sm bg-gray-50 rounded-xl">등록된 회원권이 없습니다</div>
-        ) : (
-          <div className="space-y-2">
-            {memberships.map(m => {
-              // ✅ v3.48.0: 음수 잔여 표시 방지 (예: -2/10 → 0/10)
-              const remaining = displayRemaining(m);
-              const isCancelled = m.status === "cancelled";
-              const isExpired = m.end_date && new Date(m.end_date) < new Date();
-              return (
-                <div key={m.id} className={`p-3 border rounded-xl ${isCancelled ? "bg-gray-50 border-gray-200 opacity-70" : isExpired ? "bg-yellow-50 border-yellow-200" : "bg-purple-50 border-purple-200"}`}>
-                  <div className="flex items-start justify-between mb-1">
-                    <div>
-                      <div className={`font-bold ${isCancelled ? "text-gray-500 line-through" : "text-slate-900"}`}>{m.plan_name}</div>
-                      <div className="text-xs text-gray-600 mt-0.5">
-                        {m.start_date} ~ {m.end_date} · ₩{(m.price || 0).toLocaleString()}
-                      </div>
-                    </div>
-                    <div className="flex flex-col items-end gap-1">
-                      {isCancelled && <span className="text-[10px] px-2 py-0.5 bg-red-500 text-white rounded font-bold">❌ 종결</span>}
-                      {!isCancelled && isExpired && <span className="text-[10px] px-2 py-0.5 bg-yellow-500 text-white rounded font-bold">⏰ 만료</span>}
-                      {!isCancelled && !isExpired && <span className="text-[10px] px-2 py-0.5 bg-green-500 text-white rounded font-bold">✓ 활성</span>}
-                      <div className={`text-lg font-black ${remaining <= 2 ? "text-red-500" : "text-purple-700"}`}>
-                        {remaining}/{totalOf(m)}
-                      </div>
-                      <Link href={`/payments?membership_id=${encodeURIComponent(m.id)}`} className="text-[11px] px-2 py-1 rounded border border-aqu-200 text-aqu-700 hover:bg-aqu-50">
-                        결제/수납 보기 →
-                      </Link>
-                      <MembershipAdjustmentButton memberId={memberId} membership={m} onSaved={loadAll}/>
-                    </div>
-                  </div>
-                  {(m.refund_status && m.refund_status !== "none") && (
-                    <div className="text-[10px] text-orange-600 mt-1 pt-1 border-t border-gray-200">
-                      💵 {m.refund_status === "partial" ? "부분 환불됨" : "전액 환불됨"}
-                      {m.cancelled_reason && ` · ${m.cancelled_reason}`}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* 결제 이력 */}
-      <div>
-        <h4 className="font-bold text-slate-900 mb-2 flex items-center gap-1">💳 결제 이력 ({payments.length}건)</h4>
-        {payments.length === 0 ? (
-          <div className="text-center py-6 text-gray-400 text-sm bg-gray-50 rounded-xl">결제 이력이 없습니다</div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="bg-gray-50 border-b">
-                <tr>
-                  <th className="p-2 text-left">일시</th>
-                  <th className="p-2 text-left">상품</th>
-                  <th className="p-2 text-center">수단</th>
-                  <th className="p-2 text-right">금액</th>
-                  <th className="p-2 text-center">상태</th>
-                </tr>
-              </thead>
-              <tbody>
-                {payments.map(p => {
-                  const isCancelled = p.status === "cancelled";
-                  return (
-                    <tr key={p.id} className={`border-b ${isCancelled ? "opacity-60" : ""}`}>
-                      <td className="p-2 text-gray-600">
-                        {p.paid_at}
-                        {p.paid_time && <div className="text-[10px] text-gray-400">{p.paid_time}</div>}
-                      </td>
-                      <td className="p-2">
-                        <div className={isCancelled ? "line-through text-gray-500" : ""}>{p.description || p.lesson_name || "-"}</div>
-                        {p.cancelled_reason && <div className="text-[10px] text-red-600">취소: {p.cancelled_reason}</div>}
-                      </td>
-                      <td className="p-2 text-center">
-                        <span className="px-1.5 py-0.5 bg-blue-100 text-blue-700 rounded text-[10px]">
-                          {p.method === "card" ? "💳" : p.method === "cash" ? "💵" : p.method === "transfer" ? "🏦" : "📝"}
-                        </span>
-                      </td>
-                      <td className={`p-2 text-right font-bold ${isCancelled ? "text-gray-400 line-through" : "text-slate-900"}`}>
-                        ₩{(p.amount || 0).toLocaleString()}
-                        {p.refunded_amount > 0 && (
-                          <div className="text-[10px] text-orange-600 font-normal">-₩{p.refunded_amount.toLocaleString()}</div>
-                        )}
-                      </td>
-                      <td className="p-2 text-center">
-                        {isCancelled ? (
-                          <span className="text-[10px] px-1.5 py-0.5 bg-red-500 text-white rounded">취소</span>
-                        ) : p.refunded_amount > 0 ? (
-                          <span className="text-[10px] px-1.5 py-0.5 bg-orange-500 text-white rounded">부분환불</span>
-                        ) : (
-                          <span className="text-[10px] px-1.5 py-0.5 bg-green-500 text-white rounded">정상</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* 환불 이력 */}
-      {refunds.length > 0 && (
-        <div>
-          <h4 className="font-bold text-slate-900 mb-2 flex items-center gap-1">💵 환불 이력 ({refunds.length}건)</h4>
-          <div className="space-y-1.5">
-            {refunds.map(r => (
-              <div key={r.id} className="flex items-center justify-between p-2.5 bg-orange-50 border border-orange-100 rounded-lg text-xs">
-                <div>
-                  <div className="font-semibold text-orange-800">₩{r.refund_amount.toLocaleString()}</div>
-                  <div className="text-[10px] text-gray-600">
-                    {r.refunded_at} · {r.refund_method === "transfer" ? "🏦 계좌이체" : r.refund_method === "card" ? "💳 카드취소" : "💵 현금"}
-                    {r.used_sessions !== null && ` · 사용 ${r.used_sessions}회 시점`}
-                  </div>
-                </div>
-                {r.reason && <div className="text-[10px] text-gray-500 max-w-[50%] text-right">{r.reason}</div>}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* v3.21.4: 수업·출결 이력 – attendance(사인 서명 포함) + schedule_slots 병합 표시 */}
-      <div>
-        {(() => {
-          // attendance 기반 이력을 우선 표시하고, schedule_slot이 있으면 시간/수업명 보강
-          const slotByMemberDate = new Map<string, any>();
-          slots.forEach((sl: any) => {
-            if (sl.event_date) slotByMemberDate.set(sl.event_date, sl);
-          });
-          // attendance 기반 이력 (사인 출결 반영)
-          const attRows = attendance.map((a: any) => {
-            const date = a._date || a.attend_date || a.date;
-            const sl = date ? slotByMemberDate.get(date) : null;
-            const st = (a.status || "").toLowerCase();
-            return {
-              key: `att_${a.id}`,
-              date,
-              time_slot: a.time_slot || sl?.time_slot || null,
-              event_type: sl?.event_type,
-              lesson_name: sl?.lesson_name,
-              status: st,
-              hasSignature: !!a.signature,
-              signer_role: a.signer_role,
-              source: "attendance",
-              slot_id: sl?.id || a.slot_id,
-            };
-          });
-          // schedule_slot만 있고 attendance 없는 이력
-          const attendedSlotIds = new Set(attRows.map((r: any) => r.slot_id).filter(Boolean));
-          const attendedDates = new Set(attRows.map((r: any) => r.date).filter(Boolean));
-          const slotOnlyRows = slots
-            .filter((sl: any) => !attendedSlotIds.has(sl.id) && !attendedDates.has(sl.event_date))
-            .map((sl: any) => ({
-              key: `slot_${sl.id}`,
-              date: sl.event_date,
-              time_slot: sl.time_slot,
-              event_type: sl.event_type,
-              lesson_name: sl.lesson_name,
-              status: (sl.status || "").toLowerCase(),
-              hasSignature: false,
-              signer_role: null,
-              source: "slot",
-              slot_id: sl.id,
-            }));
-          const allRows = [...attRows, ...slotOnlyRows].sort((a: any, b: any) => (b.date || "").localeCompare(a.date || ""));
-          return (
-            <>
-              <h4 className="font-bold text-slate-900 mb-2 flex items-center gap-1">📅 수업·출결 이력 ({allRows.length}건)</h4>
-              {allRows.length === 0 ? (
-                <div className="text-center py-6 text-gray-400 text-sm bg-gray-50 rounded-xl">수업 이력이 없습니다</div>
-              ) : (
-                <div className="max-h-96 overflow-y-auto space-y-1">
-                  {allRows.map((r: any) => {
-                    const st = r.status;
-                    const isDone     = ["done", "completed", "present"].includes(st);
-                    const isNoshow   = ["noshow", "absent"].includes(st);
-                    const isSick     = st === "sick";
-                    const isPersonal = st === "personal";
-                    const isCancel   = ["cancel", "cancelled"].includes(st);
-                    const isCarry    = st === "carryover";
-                    const label = isDone ? "✅ 완료" : isNoshow ? "🚩 노쇼/결석" : isSick ? "🤒 병결" :
-                                  isPersonal ? "📝 개인사정" :
-                                  isCancel ? "❌ 취소" : isCarry ? "📅 이월" : "🔵 예약";
-                    const bg = isDone ? "bg-green-50 border-green-200" :
-                              isNoshow ? "bg-red-50 border-red-200" :
-                              isSick ? "bg-orange-50 border-orange-200" :
-                              isPersonal ? "bg-amber-50 border-amber-200" :
-                              isCancel ? "bg-gray-50 border-gray-200" :
-                              isCarry ? "bg-purple-50 border-purple-200" : "bg-blue-50 border-blue-200";
-                    // v3.21.4: 회원권 차감 대상 – 출석 + 노쇼만 (병결·개인사정 미차감)
-                    const chargesSession = isDone || isNoshow;
-                    return (
-                      <div key={r.key} className={`flex items-center gap-2 p-2 border rounded-lg text-xs ${bg}`}>
-                        <div className="w-20 text-gray-700 font-mono text-[11px]">{r.date || "-"}</div>
-                        <div className="w-14 text-gray-500 text-[11px]">{r.time_slot || "-"}</div>
-                        <div className="flex-1 text-slate-700">{r.lesson_name || (r.event_type === "trial" ? "🌟 체험" : "수업")}</div>
-                        {r.hasSignature && <span className="text-[9px] px-1.5 py-0.5 bg-purple-500 text-white rounded font-bold" title={`서명자: ${r.signer_role || "-"}`}>✍️ 사인</span>}
-                        <div className="text-[11px] font-semibold">{label}</div>
-                        {chargesSession && <span className="text-[9px] px-1.5 py-0.5 bg-red-500 text-white rounded font-bold">-1회</span>}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </>
-          );
-        })()}
-      </div>
-
-      {/* v3.21.7: 통합 타임라인 - 결제·수업·출결·보강을 단일 허브로 통합 */}
-      <div>
-        {(() => {
-          type Event = { key: string; date: string; time?: string; kind: "payment" | "lesson" | "attendance" | "makeup" | "refund"; icon: string; title: string; sub?: string; badge?: string; color: string; };
-          const events: Event[] = [];
-          // 결제 이별
-          payments.forEach((p: any) => {
-            const isCancel = p.status === "cancelled";
-            events.push({
-              key: `pay_${p.id}`,
-              date: p.paid_at || p.created_at?.slice(0, 10) || "",
-              kind: "payment",
-              icon: isCancel ? "❌" : "💰",
-              title: `${p.plan_name || "결제"} ₩${(p.amount || 0).toLocaleString()}`,
-              sub: isCancel ? "취소됨" : (p.payment_method || ""),
-              color: isCancel ? "gray" : "blue",
-            });
-          });
-          // 환불
-          refunds.forEach((rf: any) => {
-            events.push({
-              key: `rf_${rf.id}`,
-              date: rf.refunded_at?.slice(0, 10) || "",
-              kind: "refund",
-              icon: "💸",
-              title: `환불 ₩${(rf.amount || 0).toLocaleString()}`,
-              sub: rf.reason || "",
-              color: "rose",
-            });
-          });
-          // 수업/출결 (attendance 우선, 없으면 slot)
-          const slotByDate = new Map<string, any>();
-          slots.forEach((sl: any) => { if (sl.event_date) slotByDate.set(sl.event_date, sl); });
-          const attSeen = new Set<string>();
-          attendance.forEach((a: any) => {
-            const date = a._date || a.attend_date || a.date;
-            if (!date) return;
-            attSeen.add(date);
-            const sl = slotByDate.get(date);
-            const st = (a.status || "").toLowerCase();
-            const isMakeup = (sl?.event_type === "makeup") || a.is_makeup;
-            const staffName = sl?.staff_id ? "" : ""; // 강사 명 이름은 상위 로드 필요 시
-            const label = st === "present" || st === "done" ? "수업 완료"
-              : st === "absent" || st === "noshow" ? "노쇼"
-              : st === "sick" ? "병결"
-              : st === "personal" ? "개인사정" : st;
-            const color = st === "present" || st === "done" ? "emerald"
-              : st === "absent" || st === "noshow" ? "red"
-              : st === "sick" ? "orange"
-              : st === "personal" ? "amber" : "slate";
-            events.push({
-              key: `att_${a.id}`,
-              date, time: a.time_slot || sl?.time_slot,
-              kind: isMakeup ? "makeup" : "attendance",
-              icon: isMakeup ? "🔄" : (a.signature ? "✍️" : (st === "sick" ? "🤒" : st === "personal" ? "📝" : "🎤")),
-              title: (sl?.lesson_name || (isMakeup ? "보강 수업" : "수업")) + " • " + label,
-              sub: a.signer_role ? `서명자: ${a.signer_role}` : "",
-              badge: (st === "present" || st === "done" || st === "absent" || st === "noshow") ? "-1회" : (st === "sick" || st === "personal" ? "보강필요" : undefined),
-              color,
-            });
-          });
-          // slot만 있고 attendance 없는 건
-          slots.forEach((sl: any) => {
-            if (attSeen.has(sl.event_date)) return;
-            const st = (sl.status || "").toLowerCase();
-            const isMakeup = sl.event_type === "makeup";
-            const label = st === "done" || st === "completed" ? "수업 완료"
-              : st === "noshow" ? "노쇼"
-              : st === "sick" ? "병결"
-              : st === "personal" ? "개인사정"
-              : st === "cancel" || st === "cancelled" ? "취소"
-              : st === "carryover" ? "이월" : "예약";
-            const color = st === "done" ? "emerald" : st === "noshow" ? "red" : st === "sick" ? "orange" : st === "personal" ? "amber" : st === "carryover" ? "purple" : "blue";
-            events.push({
-              key: `slot_${sl.id}`,
-              date: sl.event_date, time: sl.time_slot,
-              kind: isMakeup ? "makeup" : "lesson",
-              icon: isMakeup ? "🔄" : "🎤",
-              title: (sl.lesson_name || (isMakeup ? "보강" : "수업")) + " • " + label,
-              badge: (st === "done" || st === "noshow") ? "-1회" : (st === "sick" || st === "personal" ? "보강필요" : undefined),
-              color,
-            });
-          });
-          // 날짜 내림차순
-          events.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
-          if (events.length === 0) return null;
-          const colorClass = (c: string) => ({
-            blue:    "bg-blue-50 border-blue-200 text-blue-800",
-            emerald: "bg-emerald-50 border-emerald-200 text-emerald-800",
-            red:     "bg-red-50 border-red-200 text-red-800",
-            orange:  "bg-orange-50 border-orange-200 text-orange-800",
-            amber:   "bg-amber-50 border-amber-200 text-amber-800",
-            purple:  "bg-purple-50 border-purple-200 text-purple-800",
-            rose:    "bg-rose-50 border-rose-200 text-rose-800",
-            gray:    "bg-gray-50 border-gray-200 text-gray-500",
-            slate:   "bg-slate-50 border-slate-200 text-slate-700",
-          } as any)[c] || "bg-white border-gray-200 text-gray-700";
-          return (
-            <>
-              <h4 className="font-bold text-slate-900 mt-4 mb-2 flex items-center gap-1">🔗 통합 타임라인 ({events.length}건) <span className="text-[10px] text-gray-500 font-normal">결제·수업·출결·보강·환불 통합</span></h4>
-              <div className="max-h-[400px] overflow-y-auto space-y-1 border border-gray-100 rounded-xl p-2 bg-white">
-                {events.slice(0, 100).map((e) => (
-                  <div key={e.key} className={`flex items-center gap-2 p-2 border rounded-lg text-xs ${colorClass(e.color)}`}>
-                    <div className="w-20 text-gray-700 font-mono text-[11px]">{e.date || "-"}</div>
-                    <div className="w-12 text-gray-500 text-[11px]">{e.time || "-"}</div>
-                    <div className="text-lg">{e.icon}</div>
-                    <div className="flex-1 font-semibold text-slate-800">{e.title}</div>
-                    {e.sub && <div className="text-[10px] text-gray-500">{e.sub}</div>}
-                    {e.badge && <span className="text-[9px] px-1.5 py-0.5 bg-red-500 text-white rounded font-bold">{e.badge}</span>}
-                  </div>
-                ))}
-              </div>
-            </>
-          );
-        })()}
-      </div>
+  const today = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).reduce((r,p)=>({...r,[p.type]:p.value}),{} as Record<string,string>);
+  const day = `${today.year}-${today.month}-${today.day}`;
+  const allCards = memberships.filter(m=>!m.deleted_at);
+  const active = allCards.filter(m=>m.status==='active'&&!m.cancelled_at&&!m.refunded_at&&m.refund_status!=='full'&&(!m.start_date||m.start_date.slice(0,10)<=day)&&(!m.end_date||m.end_date.slice(0,10)>=day)&&displayRemaining(m)>0);
+  const activeIds = new Set(active.map(m=>m.id));
+  const past = allCards.filter(m=>!activeIds.has(m.id));
+  const cash = (n:any)=>`₩${Number(n||0).toLocaleString('ko-KR')}`;
+  const method = (p:any)=>({card:'카드',cash:'현금',transfer:'계좌이체',bank_transfer:'계좌이체'} as Record<string,string>)[p.method||p.payment_method]||p.method||p.payment_method||'수단 미기록';
+  const paid = payments.filter(p=>!p.deleted_at);
+  const cardIds = new Set(allCards.map(m=>m.id));
+  const unlinked = paid.filter(p=>!cardIds.has(p.membership_id));
+  const totalPaid = paid.filter(p=>p.status!=='cancelled'&&!p.cancelled_at).reduce((sum,p)=>sum+Number(p.amount||0)-Number(p.refunded_amount||0),0);
+  const byId = new Map(slots.map(s=>[s.id,s]));
+  const atBySlot = new Map<string,any>();
+  const standalone:any[] = [];
+  for (const a of attendance.filter(a=>!a.deleted_at)) {
+    const date=String(a._date||'').slice(0,10), time=String(a.time_slot||'').slice(0,5);
+    const matches=!a.slot_id&&time?slots.filter(s=>String(s.event_date||'').slice(0,10)===date&&String(s.time_slot||'').slice(0,5)===time):[];
+    const linked=byId.get(a.slot_id)||(matches.length===1?matches[0]:null);
+    if(linked){if(!atBySlot.has(linked.id)||(!atBySlot.get(linked.id)?.signature&&a.signature))atBySlot.set(linked.id,a);}else if(date)standalone.push(a);
+  }
+  const labels:Record<string,[string,string]>={present:['완료','good'],done:['완료','good'],completed:['완료','good'],absent:['결석','danger'],noshow:['노쇼','danger'],carryover:['이월','wait'],carried_over:['이월','wait'],sick:['병결','wait'],personal:['개인사정','wait'],cancel:['취소','danger'],cancelled:['취소','danger'],scheduled:['예약','neutral'],reserved:['예약','neutral']};
+  const makeLesson = (s:any,a:any)=>{
+    const status=String(s?.noshow_action==='carried_over'?'carryover':s?.status==='noshow'?'noshow':a?.status||s?.status||'').toLowerCase();
+    const date=String(s?.event_date||a?._date||'').slice(0,10);
+    const [label,tone]=labels[status]||[status||'상태 미기록','neutral'];
+    return {id:s?`slot-${s.id}`:`att-${a.id}`,date,time:String(s?.time_slot||a?.time_slot||'').slice(0,5),status,label,tone,title:s?.lesson_name||(s?.event_type==='makeup'?'보강 수업':'수업'),extra:a?.signature?'서명 있음':'',Icon:s?.event_type==='makeup'?RotateCcw:CalendarDays};
+  };
+  const lessons=[...slots.map(s=>makeLesson(s,atBySlot.get(s.id))),...standalone.map(a=>makeLesson(null,a))].filter(x=>x.date);
+  const minutes=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
+  const recent=lessons.filter(r=>r.date<=day&&['present','done','completed','absent','noshow','carryover','carried_over','sick'].includes(r.status));
+  const upcoming=lessons.filter(r=>(r.date>day||(r.date===day&&r.time>=minutes))&&['scheduled','reserved'].includes(r.status));
+  const moneyEvent=(row:any,refund:boolean)=>({id:`${refund?'refund':'pay'}-${row.id}`,date:String((refund?row.refunded_at:row.paid_at)||row.created_at||'').slice(0,10),time:String(row.paid_time||(!refund?row.paid_at:row.refunded_at)?.slice(11,16)||'').slice(0,5),status:'',label:refund?'환불':row.status==='cancelled'?'결제 취소':'결제',tone:refund||row.status==='cancelled'?'danger':'neutral',title:refund?cash(row.refund_amount??row.amount):`${row.description||row.lesson_name||row.plan_name||'수납'} · ${cash(row.amount)}`,extra:refund?row.reason:method(row),Icon:refund?RotateCcw:CreditCard});
+  const timeline=[...lessons,...paid.map(p=>moneyEvent(p,false)),...refunds.filter(r=>!r.deleted_at).map(r=>moneyEvent(r,true)),...makeupHistory.map(r=>({id:`makeup-${r.id}`,date:String(r.absence_date||'').slice(0,10),time:'',status:'',label:'보강 이력',tone:'neutral',title:'보강권 기록',extra:r.makeup_deadline?`기한 ${String(r.makeup_deadline).slice(0,10)}`:'',Icon:RotateCcw}))];
+  const sort=(a:any,b:any)=>`${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`)||a.id.localeCompare(b.id);
+  const rows=(view==='recent'?recent:view==='future'?upcoming:timeline).slice().sort((a,b)=>view==='future'?sort(a,b):sort(b,a));
+  const card = (m:any) => {
+    const isActive=activeIds.has(m.id), remaining=displayRemaining(m);
+    const label=isActive?'활성':m.status==='cancelled'?'종결':m.status==='refunded'||m.refund_status==='full'?'환불':m.end_date&&m.end_date.slice(0,10)<day?'만료':remaining===0?'소진':m.start_date&&m.start_date.slice(0,10)>day?'시작 예정':'비활성';
+    const links=paid.filter(p=>p.membership_id===m.id);
+    return <article key={m.id} className="ca-card ca-member-card"><div className="ca-between"><div><strong>{m.plan_name||'회원권'}</strong><p className="ca-muted">{m.start_date||'—'} ~ {m.end_date||'—'}</p></div><div className="ca-card-count"><span className={`ca-badge ${isActive?'good':label==='만료'?'danger':'neutral'}`}>{label}</span><b>{remaining}/{totalOf(m)}회</b></div></div>
+      <div className="ca-payment-list">{links.length?links.map(p=><div key={p.id} className="ca-payment"><span>{String(p.paid_at||p.created_at||'').slice(0,10)||'일시 미기록'} {String(p.paid_time||p.paid_at?.slice(11,16)||'').slice(0,5)} · {method(p)}</span><strong>{cash(p.amount)}</strong>{p.status==='cancelled'||p.cancelled_at?<span className="ca-badge danger">결제 취소</span>:Number(p.refunded_amount)>0?<span className="ca-badge wait">환불 {cash(p.refunded_amount)}</span>:null}</div>):<span className="ca-muted">연결된 수납 내역 없음{m.price!=null?` · 권 등록 금액 ${cash(m.price)}`:''}</span>}</div>
+      <div className="ca-actions ca-no-print"><Link className="ca-button" href={`/payments?membership_id=${encodeURIComponent(m.id)}`}>수납 상세</Link>{isActive&&<MembershipAdjustmentButton memberId={memberId} membership={m} onSaved={loadAll}/>}</div>
+    </article>;
+  };
+  if (loading) return <div className="ca-card ca-muted">이력을 불러오는 중입니다.</div>;
+  return <div className="ca-history">
+    {historyError&&<p role="alert" className="ca-muted">일부 이력을 불러오지 못했습니다. 새로고침 후 다시 확인해 주세요.</p>}
+    <div className="ca-kpis">
+      <StatCard icon={CreditCard} label="누적 결제" val={cash(totalPaid)} />
+      <StatCard icon={Ticket} label="회원권 잔여" val={`${active.reduce((n,m)=>n+displayRemaining(m),0)}회`} highlight />
+      <StatCard icon={CheckCircle2} label="완료 수업" val={`${lessons.filter(s=>s.date<=day&&['done','completed','present'].includes(s.status)).length}회`} />
+      <StatCard icon={CalendarDays} label="예약 이력" val={`${slots.length}건`} />
     </div>
-  );
+    <div className="ca-history-grid">
+      <div className="ca-history-column">
+        <section aria-label="회원권과 결제" className="ca-section">
+          <div className="ca-between"><h4>회원권·결제</h4><button type="button" className="ca-button ca-no-print" disabled={resyncing} onClick={resyncUsage}><RotateCcw size={13}/>{resyncing?'재계산 중…':'완료 기준 잔여 재계산'}</button></div>
+          {active.length?active.map(card):<p className="ca-muted">현재 사용 가능한 회원권이 없습니다.</p>}
+          {(past.length>0||unlinked.length>0)&&<details className="ca-disclosure"><summary>지난 회원권·결제 이력 {past.length+unlinked.length}건 보기 <ChevronDown size={16}/></summary><div className="ca-disclosure-content">{past.map(card)}{unlinked.length>0&&<div className="ca-card"><strong>회원권 미연결 결제</strong>{unlinked.map(p=><div className="ca-payment" key={p.id}><span>{String(p.paid_at||p.created_at||'').slice(0,10)} · {p.description||p.plan_name||'수납'} · {method(p)}</span><b>{cash(p.amount)}</b>{p.status==='cancelled'&&<span className="ca-badge danger">취소</span>}</div>)}</div>}</div></details>}
+        </section>
+        <section className="ca-section"><h4>보강</h4><MakeupTrackingPanel memberId={memberId} memberName={memberName} onRecords={setMakeupHistory}/></section>
+      </div>
+      <section aria-label="수업 및 타임라인" className="ca-section ca-card">
+        <h4>수업·출결 이력</h4>
+        <div className="ca-tabs ca-no-print" aria-label="이력 필터">{([['recent','최근 출결'],['future','예정 예약'],['all','전체 타임라인']] as const).map(([key,label])=><button type="button" className="ca-button" key={key} aria-pressed={view===key} onClick={()=>{setView(key);setShown(10);}}>{label}</button>)}</div>
+        <div className="ca-event-list">{rows.length===0?<p className="ca-muted">표시할 이력이 없습니다.</p>:rows.slice(0,shown).map(row=><div key={row.id} className="ca-event"><row.Icon size={16}/><div className="ca-event-main"><strong>{row.title}</strong><span className="ca-muted">{row.date||'일시 미기록'} {row.time}{row.extra?` · ${row.extra}`:''}</span></div><span className={`ca-badge ${row.tone}`}>{row.label}</span></div>)}</div>
+        {rows.length>shown&&<button type="button" className="ca-button ca-no-print" onClick={()=>setShown(n=>n+10)}>더보기 ({shown}/{rows.length})</button>}
+      </section>
+    </div>
+    <details className="ca-disclosure ca-no-print"><summary>요일별 담당 강사 <ChevronDown size={16}/></summary><div className="ca-disclosure-content"><StaffByDayEditor memberId={memberId} onSaved={loadAll}/></div></details>
+  </div>;
 }
 
-function StatCard({ icon, label, val, sub, color }: any) {
-  return (
-    <div className={`p-3 rounded-xl bg-gradient-to-br ${color} text-white shadow-sm`}>
-      <div className="text-xs opacity-90">{icon} {label}</div>
-      <div className="text-lg md:text-xl font-black mt-1">{val}</div>
-      {sub && <div className="text-[10px] opacity-80 mt-0.5">{sub}</div>}
-    </div>
-  );
+function StatCard({icon:Icon,label,val,highlight=false}:any) {
+  return <div className="ca-card ca-kpi"><span><Icon size={14}/>{label}</span><strong className={highlight?'ca-highlight':undefined}>{val}</strong></div>;
 }
 
-// v3.23.0: 요일별 담당 강사 매핑 편집 (members.staff_by_day JSONB)
 function StaffByDayEditor({ memberId, onSaved }: any) {
   const WEEKDAYS = [
     { key: "1", label: "월" }, { key: "2", label: "화" }, { key: "3", label: "수" },

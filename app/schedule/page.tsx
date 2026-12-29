@@ -1965,7 +1965,7 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
                             onDragStart={(e) => handleDragStart(s, e)}
                             onClick={(e) => { e.stopPropagation(); openQuickAction(s); }}
                             style={s.status==='holding'?{backgroundColor:'#FFF7ED',color:'#9A3412',border:0}:{ ...staffTint, opacity: attendanceOpacity }}
-                            className={`${calendarSlotClass(s)} text-[9px] md:text-[10px] px-1 py-0.5 rounded border ${(isGrayState || isStaffEvent || staffP?.color) ? "" : meta.color} hover:shadow-sm cursor-move flex flex-col gap-0 `}
+                            className={`${calendarSlotClass(s)} ca-calendar-slot text-[9px] md:text-[10px] px-1 py-0.5 rounded border ${(isGrayState || isStaffEvent || staffP?.color) ? "" : meta.color} hover:shadow-sm cursor-move flex flex-col gap-0 `}
                             title={`${s.time_slot} ${memNameStr || s.lesson_name || s.note || ""}${msLabel ? " · " + msLabel : ""}${staffP ? " · " + staffP.name : ""} · ${meta.label || ""}`}>
                             <CompletedSlotBadge slot={s}/>{(s.event_type==='trial'||s.status==='holding')?<CompactTrialSlot slot={s} memberName={memNameStr} staffName={staffP?.name}/>:<><BookingBadges slot={{...s,member_name:memNameStr}}/>
                             {/* 상단: 시간 + 회원명 */}
@@ -2872,7 +2872,7 @@ function WeekView({ slots, members, staff, onCellClick, onCellDoubleClick, onEdi
                             <div key={s.id}
                               onClick={() => onEdit(s)}
                               style={s.status==='holding'?{backgroundColor:'#FFF7ED',color:'#9A3412',border:0}:forcedStyle}
-                              className={`${calendarSlotClass(s)} text-[10px] p-1 rounded border ${(isGrayStatus || isStaffEvent || borderColor) ? "" : meta.color} cursor-pointer hover:shadow-sm`}>
+                              className={`${calendarSlotClass(s)} ca-calendar-slot text-[10px] p-1 rounded border ${(isGrayStatus || isStaffEvent || borderColor) ? "" : meta.color} cursor-pointer hover:shadow-sm`}>
                               <CompletedSlotBadge slot={s}/>{(s.event_type==='trial'||s.status==='holding')?<CompactTrialSlot slot={s} memberName={mem?.name} staffName={staffP?.name}/>:<><BookingBadges slot={{...s,member_name:mem?.name}}/><div className="font-medium truncate">
                                 {mem?.name || s.lesson_name || (
                                   s.event_type === "staff_work" ? `👥 ${staffP?.name || "직원"}${s.note ? " · " + s.note : ""}` :
@@ -3009,7 +3009,7 @@ function DayView({ date, setDate, slots, members, staff, onCellClick, onCellDoub
                             <div key={s.id}
                               onClick={() => onEdit(s)}
                               style={s.status==='holding'?{backgroundColor:'#FFF7ED',color:'#9A3412',border:0}:forcedStyle}
-                              className={`${calendarSlotClass(s)} text-[10px] p-1.5 rounded cursor-pointer hover:shadow-sm`}>
+                              className={`${calendarSlotClass(s)} ca-calendar-slot text-[10px] p-1.5 rounded cursor-pointer hover:shadow-sm`}>
                               <CompletedSlotBadge slot={s}/>{(s.event_type==='trial'||s.status==='holding')?<CompactTrialSlot slot={s} memberName={mem?.name} staffName={st.name}/>:<><BookingBadges slot={{...s,member_name:mem?.name}}/><div className="font-medium truncate">
                                 {mem?.name || s.lesson_name || (
                                   s.event_type === "staff_work" ? `👥 ${st.name}${s.note ? " · " + s.note : " 근무"}` :
