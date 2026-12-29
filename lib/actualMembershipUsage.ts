@@ -8,7 +8,7 @@ import { matchesLessonProduct } from "@/lib/lessonProduct";
 
 export const USAGE_CANCELLED = "회원권 선택이 취소되어 저장하지 않았습니다.";
 export const countedStatus = (status: any): boolean =>
-  ["present", "absent", "done", "completed", "noshow", "cancel"].includes(String(status || "").toLowerCase());
+  ["present", "absent", "done", "completed", "noshow"].includes(String(status || "").toLowerCase());
 const day = (value: any) => String(value || "").slice(0, 10);
 const attendanceDay = (row: any) => day(row?.attend_date || row?.date || row?.attendance_date || row?.session_date);
 
@@ -86,6 +86,22 @@ export async function saveActualAttendance(options: SaveOptions): Promise<{
     time = time || slot?.time_slot || null;
   }
   if(slot?.status==='holding')throw new Error('체험 홀딩은 실제 수업이 아닙니다. 체험 결과에서 정규 전환/미등록 종료를 처리해주세요.');
+  const regular = ['lesson','makeup'].includes(slot?.event_type || 'lesson') && !slot?.is_unpaid && slot?.status !== 'holding' && slot?.workflow_kind !== 'trial_split' && lessonBillingKind(slot) === 'regular';
+  if (regular) {
+    if (!slot?.id) {
+      if (!status && !options.existing) return {deducted:false, restored:false, membershipId:null, warning:''};
+      throw new Error('먼저 시간표에서 실제 수업을 등록하거나 연결한 뒤 출결을 저장해주세요.');
+    }
+    const states: Record<string,string> = { present:'done',done:'done',completed:'done',absent:'noshow',noshow:'noshow',sick:'sick',personal:'personal',carryover:'carryover',cancel:'cancel',scheduled:'scheduled',reserved:'scheduled' };
+    const state = options.signatureOnly ? 'done' : states[String(options.slotStatus || status || 'scheduled')];
+    if (!state) throw new Error('지원하지 않는 출결 상태입니다.');
+    const {data:{session}} = await supabase.auth.getSession();
+    if (!session) throw new Error('직원 계정으로 다시 로그인해주세요.');
+    const {data,error} = await supabase.rpc('attendance_fifo_3970',{p_slot:slot.id,p_state:state,p_extra:extra,p_requested:options.selectedMembershipId || null}).setHeader('Authorization',`Bearer ${session.access_token}`);
+    if (error) throw new Error(['PGRST202','42883'].includes(error.code) ? '회원권 FIFO 설치 SQL을 먼저 적용해주세요.' : error.message);
+    if (data?.ok !== true) throw new Error(data?.warning || '출결 저장을 확인하지 못했습니다.');
+    return data;
+  }
   if(slot?.is_unpaid){
     const action=['present','done','completed'].includes(status)?'present':status==='sick'?'sick':status==='personal'?'carry':null;
     if(!action)throw new Error('결제예정 수업은 시간표에서 출석/병결/이월로 처리해주세요. 기존 소급 차감으로 처리하지 않습니다.');
@@ -206,7 +222,7 @@ export async function saveActualAttendance(options: SaveOptions): Promise<{
   if (decision.legacyUnlinked) { membershipId = null; target = null; }
   let previousUsed = decision.previousCounted && !!decision.previousId;
   if (["carried_over", "refunded"].includes(slot?.noshow_action)) previousUsed = false;
-  const nextSlotStatus = options.slotStatus || ({ present: "done", absent: "noshow", sick: "sick", personal: "personal" } as Record<string, string>)[status || ""] || "scheduled";
+  const nextSlotStatus = options.slotStatus || ({ present: "done", absent: "noshow", sick: "sick", personal: "personal", cancel: "cancel", carryover: "carryover" } as Record<string, string>)[status || ""] || "scheduled";
   const policy = target?.noshow_policy || "deduct";
   const nextAction = nextSlotStatus === "noshow" ? (policy === "carryover" ? "carried_over" : policy === "refund" ? "refunded" : "deducted") : null;
   const nextUsed = billingKind !== "free" && decision.nextCounted && !!membershipId && !["carried_over", "refunded"].includes(nextAction || "");

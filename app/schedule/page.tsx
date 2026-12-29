@@ -115,7 +115,7 @@ const EVENT_TYPE_LABEL: Record<string, string> = {
 function eventTypeLabel(t: string) { return EVENT_TYPE_LABEL[t] || t || "-"; }
 
 // 회원권 1회 차감 대상 상태
-const COUNTS_AS_USED = new Set(["done", "noshow", "cancel"]);   // ✅ v3.45.7: 완료 / 노쇼 / 취소 모두 차감 (취소 = 노쇼 개념)
+const COUNTS_AS_USED = new Set(["done", "noshow"]);
 // 병결 / 이월 / 예약은 차감하지 않음
 
 /* ═════ 유틸 ═════ */
@@ -436,7 +436,7 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
     // v3.73.1: 회원권 선택/연결 검증을 쓰기 전에 수행. 다른 권으로 자동 대체하지 않음.
     let sessionMsg = "";
     try {
-      const attStatus = status === "done" ? "present" : status === "noshow" || status === "cancel" ? "absent" : status === "sick" ? "sick" : status === "personal" ? "personal" : null;
+      const attStatus = status === "done" ? "present" : status === "noshow" ? "absent" : status === "cancel" ? "cancel" : status === "carryover" ? "carryover" : status === "sick" ? "sick" : status === "personal" ? "personal" : null;
       const result = await saveActualAttendance({ memberId: slot.member_id, date: String(slot.event_date).slice(0, 10),
         status: attStatus, slot, slotStatus: status, orgId, allowAutoUnique: true });
       sessionMsg = result.deducted ? " (선택 회원권 1회 차감)" : result.restored ? " (연결 회원권 1회 복원)" : " (추가 차감 없음)";
@@ -535,7 +535,7 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
     setQuickAction(null);
     const labels: Record<string, string> = {
       done: "✅ 완료", noshow: "🚩 노쇼", sick: "🤒 병결",
-      personal: "📝 개인사정", carryover: "📅 이월", cancel: "🚫 취소(노쇼·차감유지)",
+      personal: "📝 개인사정", carryover: "📅 이월", cancel: "🚫 취소(기존 차감 복원)",
       scheduled: "🔄 예약으로 되돌림",
     };
     alert((labels[status] || status) + sessionMsg + makeupMsg + groundBookingMsg);
@@ -1139,7 +1139,7 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
 
     // v3.74.3: 완료/노쇼/복원은 사용 회원권을 지정한 동일 출결 경로로 저장한다.
     const previousSlot = f.id ? slots.find((row: any) => row.id === f.id) : null;
-    const counted = (value: any) => ["done", "completed", "noshow", "cancel"].includes(value);
+    const counted = (value: any) => ["done", "completed", "present", "noshow", "cancel", "sick", "personal", "carryover"].includes(value);
     const classEvent = !!f.member_id && ["lesson", "trial", "makeup"].includes(f.event_type);
     basePayload.membership_id = isReservation ? reservationMembershipId : (f.membership_id || null);
     let lastInsertedSlot: any = null;
@@ -1248,7 +1248,8 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
           else {
             successCount++;
             if (classEvent && counted(effectiveStatus) && i === 0 && lastInsertedSlot?.id) {
-              await saveScheduleAttendance({ id: lastInsertedSlot.id, payload: row });
+              const settled = await saveScheduleAttendance({ id: lastInsertedSlot.id, payload: row });
+              if (settled.warning) alert(settled.warning);
             }
           }
         }
@@ -1264,7 +1265,8 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
           day_of_week: buildDow(f.event_date),
         };
         if (classEvent && counted(effectiveStatus)) {
-          await saveScheduleAttendance({ payload, historicalHandling: f.historical_handling || "deduct" });
+          const settled = await saveScheduleAttendance({ payload, historicalHandling: f.historical_handling || "deduct" });
+          if (settled.warning) alert(settled.warning);
         } else {
           const needsStaffSession = lessonTrack(payload.track) === 'aqua' &&
             ['lesson', 'makeup'].includes(payload.event_type || 'lesson') && !!payload.member_id &&
@@ -1322,7 +1324,7 @@ function DesktopSchedulePage({forcedTrack}:{forcedTrack?:'aqua'|'ground'}) {
 
     // v3.73.1: 드롭다운도 동일한 실제 회원권 연결/차감 경로 사용.
     if (slot.member_id) {
-      const map: Record<string, string | null> = { done: "present", noshow: "absent", cancel: "absent", sick: "sick", personal: "personal", carryover: null, scheduled: null };
+      const map: Record<string, string | null> = { done: "present", noshow: "absent", cancel: "cancel", sick: "sick", personal: "personal", carryover: "carryover", scheduled: null };
       if (!(newStatus in map)) return alert("지원하지 않는 출결 상태입니다.");
       try {
         const result = await saveActualAttendance({ memberId: slot.member_id, date: String(slot.event_date).slice(0, 10),
@@ -3236,12 +3238,12 @@ function QuickActionSheet({ slot, members, staff, plans, payments, attendance, o
                   <div className="text-[9px] mt-1 opacity-80">차감 없음</div>
                 </button>
                 <button onClick={() => {
-                    if (!confirm("🚫 이 예약을 '취소(노쇼)' 처리합니다.\n\n⚠️ 회원권 1회가 차감되며, 스케줄은 삭제되지 않고 회색으로 남습니다.\n\n계속하시겠습니까?")) return;
+                    if (!confirm("🚫 이 예약을 취소합니다.\n\n새로 차감하지 않으며, 이미 차감한 1회는 복원됩니다.\n\n계속하시겠습니까?")) return;
                     onAttendance("cancel");
                   }}
                   className={`py-4 rounded-xl border-2 font-medium text-sm ${currentSlotStatus === "cancel" ? "bg-gray-600 border-gray-600 text-white shadow-md" : "border-gray-300 text-gray-700 hover:bg-gray-50"}`}>
-                  🚫<br/>취소(노쇼)
-                  <div className="text-[9px] mt-1 opacity-80">− 1회 차감</div>
+                  🚫<br/>취소
+                  <div className="text-[9px] mt-1 opacity-80">기존 차감 복원</div>
                 </button>
                 <button onClick={() => onAttendance("scheduled" as any)}
                   className={`py-4 rounded-xl border-2 font-medium text-sm ${currentSlotStatus === "scheduled" ? "bg-blue-500 border-blue-500 text-white shadow-md" : "border-blue-200 text-blue-700 hover:bg-blue-50"}`}>
@@ -3259,8 +3261,8 @@ function QuickActionSheet({ slot, members, staff, plans, payments, attendance, o
               )}
 
               <div className="text-[11px] text-gray-500 mt-2 p-3 bg-gray-50 rounded-lg leading-relaxed">
-                💡 <b className="text-green-700">완료</b>·<b className="text-red-700">노쇼</b>·<b className="text-gray-700">취소</b>는 회원권 <b>1회 차감</b> (오지 않은 것으로 처리).<br/>
-                <b className="text-orange-700">병결</b>·<b className="text-purple-700">이월</b>은 차감 없음 (다음 기회로 넘김).<br/>
+                💡 <b className="text-green-700">완료</b>·<b className="text-red-700">노쇼</b>는 회원권 <b>1회 차감</b>.<br/>
+                <b className="text-orange-700">병결</b>·<b className="text-purple-700">이월</b>·취소는 차감 없음. 이미 차감된 수업이면 1회 복원됩니다.<br/>
                 <span className="text-blue-700">✅ 취소 처리 시 스케줄은 삭제되지 않고 회색으로 남습니다 (v3.45.8)</span>
               </div>
             </div>

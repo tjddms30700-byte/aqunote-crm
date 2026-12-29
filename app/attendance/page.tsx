@@ -22,7 +22,7 @@ import {
 /* ✅ v3.31.0: 파스텔 톤 단일 드롭다운 (Select Box) 용 상태 옵션 */
 const STATUS_OPTIONS = [
   { value: "present",  label: "출석",     color: "bg-emerald-50 text-emerald-700 border-emerald-200", icon: "🟢", pill: "badge-present" },
-  { value: "absent",   label: "결석",     color: "bg-rose-50 text-rose-700 border-rose-200",         icon: "🔴", pill: "badge-noshow" },
+  { value: "absent",   label: "노쇼",     color: "bg-rose-50 text-rose-700 border-rose-200",         icon: "🔴", pill: "badge-noshow" },
   { value: "sick",     label: "병결",     color: "bg-amber-50 text-amber-700 border-amber-200",      icon: "🟡", pill: "badge-sick" },
   { value: "personal", label: "개인사정", color: "bg-orange-50 text-orange-700 border-orange-200",   icon: "🟠", pill: "badge-personal" },
   { value: "carryover",label: "이월",     color: "bg-sky-50 text-sky-700 border-sky-200",            icon: "🔵", pill: "badge-carryover" },
@@ -306,7 +306,7 @@ export default function AttendancePage() {
     setChanged(new Set());
   }
 
-  // v3.73.1: 새 출석에 한해서 실제 사용 회원권을 선택. 과거 미연결 기록은 소급 차감하지 않음.
+  // 실제 수업의 출결과 회원권 차감·복원은 동일한 서버 트랜잭션을 사용합니다.
   async function saveAll() {
     if (saving) return;
     if (changed.size === 0) { alert("변경된 내용이 없습니다"); return; }

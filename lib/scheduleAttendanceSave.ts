@@ -4,7 +4,7 @@ import { saveActualAttendance, countedStatus } from "@/lib/actualMembershipUsage
 export async function saveScheduleAttendance(input: any): Promise<any> {
   const { payload, id, historicalHandling } = input;
   const next = payload.status || "scheduled";
-  const statuses: Record<string, string | null> = { done: "present", completed: "present", noshow: "absent", cancel: "absent", sick: "sick", personal: "personal", scheduled: null, carryover: null };
+  const statuses: Record<string, string | null> = { done: "present", completed: "present", noshow: "absent", cancel: "cancel", sick: "sick", personal: "personal", scheduled: null, carryover: "carryover" };
   if (!(next in statuses)) throw new Error("지원하지 않는 출결 상태입니다.");
   let old: any = null;
   if (id) {

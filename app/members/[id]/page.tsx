@@ -2017,7 +2017,7 @@ function MemberHistoryPanel({ memberId }: { memberId: string }) {
       <div>
         <div className="flex items-center justify-between mb-2">
           <h4 className="font-bold text-slate-900 flex items-center gap-1">🎫 회원권 이력 ({memberships.length}건)</h4>
-          <span className="text-[11px] text-slate-500">사용 회원권이 연결된 출석만 차감 · 소급 재배분 없음</span>
+          <span className="text-[11px] text-slate-500">출석·노쇼 1회 차감 · 취소·병결·이월 전환 시 기존 차감 복원</span>
           {/* ✅ v3.48.2: 종결 오분류 복구 - 유효기간 내 + 잔여>0 인데 cancelled된 회원권을 활성으로 복구 */}
           {memberships.some((m: any) => m.status === "cancelled" && remainingOf(m) > 0 && (!m.end_date || m.end_date >= new Date().toISOString().slice(0, 10))) && (
             <button
