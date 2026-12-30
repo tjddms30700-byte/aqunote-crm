@@ -8,7 +8,7 @@ import HomeButton from "@/components/HomeButton";
 import ConsultationPendingLink from "@/components/ConsultationPendingLink";
 import { getActiveBranchId, useBranchWatch } from "@/lib/branchContext";
 import {
-  Search, Waves, ChevronRight, Plus, X, Save, UserPlus, MessageSquare, Copy, Trash2, AlertTriangle, CheckSquare, Square,
+  Search, Waves, ArrowRightLeft, ChevronRight, Plus, X, Save, UserPlus, MessageSquare, Copy, Trash2, AlertTriangle, CheckSquare, Square,
   ClipboardCheck, FileSignature, Calendar as CalIcon
 } from "lucide-react";
 
@@ -26,14 +26,14 @@ type Member = {
 };
 
 const STATUS_OPTIONS = [
-  { key: "new", label: "🆕 신규", bgColor: "bg-pink-100", textColor: "text-pink-700" },
-  { key: "waiting", label: "⏳ 대기중", bgColor: "bg-yellow-100", textColor: "text-yellow-700" },
-  { key: "trial_scheduled", label: "📅 체험예정", bgColor: "bg-blue-100", textColor: "text-blue-700" },
-  { key: "trial_done", label: "✅ 체험완료", bgColor: "bg-purple-100", textColor: "text-purple-700" },
-  { key: "regular", label: "🎯 정규등록", bgColor: "bg-green-100", textColor: "text-green-700" },
-  { key: "paused", label: "⏸️ 보류", bgColor: "bg-gray-100", textColor: "text-gray-700" },
-  { key: "closed", label: "🏳️ 종결", bgColor: "bg-slate-200", textColor: "text-slate-700" },
-  { key: "ended", label: "🛑 대기종료", bgColor: "bg-red-100", textColor: "text-red-700" },
+  { key: "new", label: "신규", tone: "neutral" },
+  { key: "waiting", label: "대기중", tone: "wait" },
+  { key: "trial_scheduled", label: "체험예정", tone: "wait" },
+  { key: "trial_done", label: "체험완료", tone: "good" },
+  { key: "regular", label: "정규등록", tone: "good" },
+  { key: "paused", label: "보류", tone: "neutral" },
+  { key: "closed", label: "종결", tone: "neutral" },
+  { key: "ended", label: "대기종료", tone: "neutral" },
 ];
 
 function getStatusInfo(status: string | null) {
@@ -276,22 +276,22 @@ function DesktopMembersPage() {
     );
 
   return (
-    <main className="max-w-6xl mx-auto px-4 md:px-6 py-6 md:py-10 ca-workspace min-h-screen">
-      <div className="flex items-center justify-between mb-6">
+    <main className="max-w-6xl mx-auto px-4 md:px-6 py-6 md:py-10 ca-workspace ca-member-directory min-h-screen">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <div className="flex items-center gap-2">
           <Waves className="w-8 h-8 text-aqu-600" />
-          <h1 className="text-2xl md:text-3xl font-bold text-aqu-900">👥 회원 · 출결 관리</h1>
+          <h1 className="text-2xl md:text-3xl font-bold text-aqu-900">회원 DB</h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <ConsultationPendingLink />
           {/* ✅ v3.48.8: 휴지통 (삭제된 회원 복구) */}
           <button onClick={() => { setShowTrash(!showTrash); if (!showTrash) loadTrash(); }}
-            className={`px-3 py-1.5 rounded-lg text-sm flex items-center gap-1 shadow-sm ${showTrash ? "bg-rose-600 text-white" : "bg-white border border-rose-200 text-rose-600 hover:bg-rose-50"}`}
+            className="ca-admin-control" aria-pressed={showTrash}
             title="삭제된 회원 보기 및 복구">
-            🗑️ 삭제된 회원
+            <Trash2 size={15}/> 삭제된 회원
           </button>
           <button onClick={() => setShowDedupeModal(true)}
-            className="px-3 py-1.5 bg-gradient-to-br from-amber-500 to-orange-500 text-white rounded-lg text-sm flex items-center gap-1 hover:opacity-90 shadow-sm"
+            className="ca-admin-control"
             title="이름 + 전화번호 기준으로 중복 회원 감지">
             <Copy className="w-4 h-4" /> 중복 정리
           </button>
@@ -300,13 +300,13 @@ function DesktopMembersPage() {
               if (selectedForTransfer.size === 0) { alert("먼저 이관할 회원을 체크박스로 선택하세요"); return; }
               setShowTransferModal(true);
             }}
-            className={`px-3 py-1.5 rounded-lg text-sm flex items-center gap-1 shadow-sm text-white ${selectedForTransfer.size === 0 ? "bg-gray-300 cursor-not-allowed" : "bg-gradient-to-br from-indigo-500 to-blue-600 hover:opacity-90"}`}
+            className="ca-admin-control" aria-disabled={selectedForTransfer.size === 0}
             title="선택한 회원을 다른 지점으로 이관">
-            🏬 지점 이관 {selectedForTransfer.size > 0 && `(${selectedForTransfer.size})`}
+            <ArrowRightLeft size={15}/> 지점 이관 {selectedForTransfer.size > 0 && `(${selectedForTransfer.size})`}
           </button>
           {/* ✅ v3.20.0: 상담폼 일괄적용 버튼 제거 */}
           <button onClick={() => setShowAddModal(true)}
-            className="px-3 py-1.5 bg-aqu-600 text-white rounded-lg text-sm flex items-center gap-1 hover:bg-aqu-700">
+            className="ca-admin-control aqu-primary">
             <UserPlus className="w-4 h-4" /> 신규 회원
           </button>
           <HomeButton />
@@ -417,7 +417,7 @@ function DesktopMembersPage() {
       <div className="flex flex-wrap gap-1 items-center mb-4 text-xs">
         <span className="text-gray-500 mr-1">상태:</span>
         <button onClick={() => setStatusFilter("all")}
-          className={`px-2 py-1 rounded ${statusFilter === "all" ? "bg-aqu-600 text-white" : "bg-white border border-aqu-200"}`}>
+          className="ca-admin-control" aria-pressed={statusFilter === "all"}>
           전체
         </button>
         {STATUS_OPTIONS.map((s) => {
@@ -425,7 +425,7 @@ function DesktopMembersPage() {
           if (count === 0) return null;
           return (
             <button key={s.key} onClick={() => setStatusFilter(s.key)}
-              className={`px-2 py-1 rounded ${statusFilter === s.key ? `${s.bgColor} ${s.textColor} border border-current` : "bg-white border border-aqu-200"}`}>
+              className="ca-admin-control" aria-pressed={statusFilter === s.key}>
               {s.label} ({count})
             </button>
           );
@@ -433,7 +433,7 @@ function DesktopMembersPage() {
       </div>
 
       {/* Table */}
-      <div className="bg-white rounded-2xl shadow-md border border-aqu-100 overflow-hidden">
+      <div className="ca-admin-panel overflow-hidden">
         {loading ? (
           <div className="p-10 text-center text-gray-400">불러오는 중…</div>
         ) : filtered.length === 0 ? (
@@ -469,7 +469,7 @@ function DesktopMembersPage() {
                   const statusInfo = getStatusInfo(m.status);
                   const isSelForTransfer = selectedForTransfer.has(m.id);
                   return (
-                    <tr key={m.id} className={`border-t border-aqu-100 hover:bg-aqu-50/50 ${isSelForTransfer ? "bg-indigo-50/50" : ""}`}>
+                    <tr key={m.id} className={`border-t border-aqu-100 hover:bg-aqu-50/50 ${isSelForTransfer ? "bg-sky-50" : ""}`}>
                       <td className="px-2 py-3 text-center" onClick={(e) => e.stopPropagation()}>
                         <input type="checkbox"
                           checked={isSelForTransfer}
@@ -488,7 +488,7 @@ function DesktopMembersPage() {
                       </td>
                       <td className="px-2 py-3 cursor-pointer w-14"
                         onClick={() => router.push(`/members/${m.id}`)}>
-                        <span className={`inline-block px-2 py-0.5 rounded text-xs whitespace-nowrap font-semibold ${m.member_type === "child" ? "bg-blue-100 text-blue-700" : "bg-purple-100 text-purple-700"}`}>
+                        <span className={`inline-block px-2 py-0.5 rounded text-xs whitespace-nowrap font-semibold ${m.member_type === "child" ? "bg-slate-100 text-slate-600" : "bg-slate-100 text-slate-600"}`}>
                           {m.member_type === "child" ? "아동" : "성인"}
                         </span>
                       </td>
@@ -501,7 +501,7 @@ function DesktopMembersPage() {
                         title={m.extra?.diagnosis || ""}>
                         <div className="truncate">{m.extra?.diagnosis || "-"}</div>
                       </td>
-                      <td className="px-4 py-3 text-gray-600 hidden md:table-cell cursor-pointer whitespace-nowrap font-mono text-[13px]"
+                      <td className="px-4 py-3 text-gray-600 hidden md:table-cell cursor-pointer whitespace-nowrap tabular-nums text-[13px]"
                         onClick={() => router.push(`/members/${m.id}`)}>
                         {m.phone || "-"}
                       </td>
@@ -516,7 +516,7 @@ function DesktopMembersPage() {
                       <td className="px-4 py-3 relative min-w-[140px]">
                         <button
                           onClick={() => setOpenStatusId(openStatusId === m.id ? null : m.id)}
-                          className={`px-3 py-1.5 rounded text-xs ${statusInfo.bgColor} ${statusInfo.textColor} hover:opacity-80 inline-flex items-center gap-1 whitespace-nowrap`}
+                          className={`ca-badge ${statusInfo.tone} hover:opacity-80`}
                         >
                           {statusInfo.label}
                           <span className="text-[10px] opacity-60">▼</span>
@@ -583,7 +583,7 @@ function DesktopMembersPage() {
               <button onClick={() => setMemoMember(null)}><X className="w-5 h-5 text-gray-500" /></button>
             </div>
             <div className="mb-3 flex items-center gap-2 text-xs text-gray-500">
-              <span className={`px-2 py-0.5 rounded ${memoMember.member_type === "child" ? "bg-blue-100 text-blue-700" : "bg-purple-100 text-purple-700"}`}>
+              <span className={`px-2 py-0.5 rounded ${memoMember.member_type === "child" ? "bg-slate-100 text-slate-600" : "bg-slate-100 text-slate-600"}`}>
                 {memoMember.member_type === "child" ? "아동" : "성인"}
               </span>
               {memoMember.guardian_name && <span>보호자: {memoMember.guardian_name}</span>}
@@ -639,7 +639,7 @@ function DesktopMembersPage() {
                   👶 아동
                 </button>
                 <button onClick={() => setNewMember({ ...newMember, member_type: "adult" })}
-                  className={`flex-1 py-3 rounded-lg text-sm font-medium ${newMember.member_type === "adult" ? "bg-purple-500 text-white" : "bg-gray-100 hover:bg-gray-200"}`}>
+                  className={`flex-1 py-3 rounded-lg text-sm font-medium ${newMember.member_type === "adult" ? "bg-sky-600 text-white" : "bg-gray-100 hover:bg-gray-200"}`}>
                   🧑 성인
                 </button>
               </div>
@@ -731,7 +731,7 @@ function DesktopMembersPage() {
                 <Save className="w-4 h-4" /> {saving ? "저장중..." : "저장하기"}
               </button>
               <button onClick={() => addMember(true)} disabled={!newMember.name || saving}
-                className="flex-1 py-2.5 bg-purple-600 text-white rounded-lg text-sm font-medium hover:bg-purple-700 disabled:bg-gray-300 flex items-center justify-center gap-1">
+                className="flex-1 py-2.5 bg-sky-600 text-white rounded-lg text-sm font-medium hover:bg-sky-700 disabled:bg-gray-300 flex items-center justify-center gap-1">
                 <Save className="w-4 h-4" /> 저장 후 상세보기
               </button>
               <button onClick={() => setShowAddModal(false)}
@@ -748,7 +748,7 @@ function DesktopMembersPage() {
       {showTransferModal && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={() => !transferring && setShowTransferModal(false)}>
           <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden" onClick={e => e.stopPropagation()}>
-            <div className="px-5 py-4 border-b border-gray-100 bg-gradient-to-r from-indigo-50 to-blue-50 flex items-center justify-between">
+            <div className="px-5 py-4 border-b border-gray-100 bg-white flex items-center justify-between">
               <div>
                 <div className="text-lg font-bold text-slate-900 flex items-center gap-2">
                   🏬 지점 이관
@@ -801,7 +801,7 @@ function DesktopMembersPage() {
                           loadMembers();
                         }}
                         className={`w-full p-3 rounded-xl border-2 border-gray-100 hover:border-indigo-300 hover:bg-indigo-50 transition text-left flex items-center gap-3 ${transferring ? "opacity-50 cursor-not-allowed" : ""}`}>
-                        <div className={`w-11 h-11 rounded-xl bg-gradient-to-br ${tm.color} flex items-center justify-center text-2xl shadow`}>
+                        <div className={`w-11 h-11 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center text-2xl shadow`}>
                           {tm.icon}
                         </div>
                         <div className="flex-1">
@@ -1007,9 +1007,9 @@ function DedupeModal({ members, onClose, onDone }: { members: any[]; onClose: ()
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-3" onClick={onClose}>
       <div className="bg-white rounded-2xl shadow-2xl max-w-5xl w-full max-h-[92vh] overflow-hidden flex flex-col" onClick={e => e.stopPropagation()}>
         {/* 헤더 */}
-        <div className="px-5 py-4 border-b border-gray-100 bg-gradient-to-r from-amber-50 to-orange-50 flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-gray-100 bg-white flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-amber-500 to-orange-500 flex items-center justify-center shadow">
+            <div className="w-11 h-11 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center shadow">
               <Copy className="w-6 h-6 text-white" />
             </div>
             <div>
@@ -1087,7 +1087,7 @@ function DedupeModal({ members, onClose, onDone }: { members: any[]; onClose: ()
                               <div>
                                 <div className="text-[10px] text-gray-400">구분·상태</div>
                                 <div className="font-semibold">
-                                  <span className={`px-1.5 py-0.5 rounded ${m.member_type === "child" ? "bg-purple-100 text-purple-700" : "bg-blue-100 text-blue-700"}`}>
+                                  <span className={`px-1.5 py-0.5 rounded ${m.member_type === "child" ? "bg-slate-100 text-slate-600" : "bg-slate-100 text-slate-600"}`}>
                                     {m.member_type === "child" ? "아동" : "성인"}
                                   </span>
                                   {idx === 0 && !isChecked && <span className="ml-1 text-[9px] text-green-700 font-bold">✓ 원본</span>}
@@ -1099,7 +1099,7 @@ function DedupeModal({ members, onClose, onDone }: { members: any[]; onClose: ()
                               </div>
                               <div>
                                 <div className="text-[10px] text-gray-400">전화</div>
-                                <div className="font-mono text-[11px]">{fmtPhone(m.phone || m.guardian_phone)}</div>
+                                <div className="tabular-nums text-[11px]">{fmtPhone(m.phone || m.guardian_phone)}</div>
                               </div>
                               <div>
                                 <div className="text-[10px] text-gray-400">진단명</div>
@@ -1134,7 +1134,7 @@ function DedupeModal({ members, onClose, onDone }: { members: any[]; onClose: ()
           <div className="flex gap-2">
             <button onClick={onClose} className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg text-sm hover:bg-gray-200">취소</button>
             <button onClick={executeDelete} disabled={deleting || totalToDelete === 0}
-              className="px-5 py-2 bg-gradient-to-br from-red-500 to-rose-600 text-white rounded-lg text-sm font-bold shadow hover:opacity-90 disabled:opacity-40 flex items-center gap-2">
+              className="px-5 py-2 bg-rose-700 text-white rounded-lg text-sm font-bold shadow hover:opacity-90 disabled:opacity-40 flex items-center gap-2">
               <Trash2 className="w-4 h-4" /> {deleting ? "삭제 중..." : `${totalToDelete}명 삭제`}
             </button>
           </div>
