@@ -8,14 +8,13 @@ import { supabase } from "@/lib/supabase";
 import { getActiveBranchId, useBranchWatch } from "@/lib/branchContext";
 import {
   FileSignature, FileText, Plus, X, Save, Trash2, Search,
-  UserCheck, Users, Calendar, ChevronLeft, Printer, Download, Link2
+  UserCheck, Users, Calendar, ChevronLeft, Printer, Download, FolderOpen, BriefcaseBusiness, ArrowRight, ListChecks, PenLine, RotateCcw
 } from "lucide-react";
 import { CenterSeal } from "@/components/ContractSignaturePad";
 import {createPortal} from 'react-dom';
-import SignaturePadModal from '@/components/SignaturePadModal';
 import {AQUA_REFUND,AQUA_PREPAY,AQUA_MAKEUP,AQUA_ATTENDANCE,AQUA_HYGIENE,CONTRACT_CHECKS,CONTRACT_REVISION} from '@/lib/contractPolicy3946';
 // ✅ v3.60.0: 템플릿 공용 모듈 분리
-import { CONTRACT_TYPES, ACTIVE_CONTRACT_TYPES, typeLabel, buildContractTitle, typeColor, TEMPLATES } from "@/lib/contractTemplates";
+import { CONTRACT_TYPES, ACTIVE_CONTRACT_TYPES, typeLabel, buildContractTitle, TEMPLATES } from "@/lib/contractTemplates";
 
 /**
  * v3.20.11: 계약서 폼 관리
@@ -55,7 +54,9 @@ function ContractsPage() {
   const [filterType, setFilterType] = useState("");
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<any | null>(null);
-  const [signRole,setSignRole]=useState<'signature'|'counter_signature'|null>(null);
+  const [isSaving,setIsSaving]=useState(false);
+  const editorOpen=Boolean(editing);
+  useEffect(()=>{if(!editorOpen)return;const previous=document.body.style.overflow;const opener=document.activeElement as HTMLElement|null;document.body.style.overflow='hidden';const timer=window.setTimeout(()=>document.getElementById('ct-title')?.focus(),0);return ()=>{clearTimeout(timer);document.body.style.overflow=previous;opener?.focus();};},[editorOpen]);
   const saveLock=useRef(false);
   const [loadError,setLoadError]=useState("");
   const searchParams = useSearchParams();
@@ -340,13 +341,13 @@ function ContractsPage() {
       if (extra.member_type) baseForm.member_type = extra.member_type;
       if (extra.lead_id) baseForm.lead_id = extra.lead_id;
     }
-    setEditing({
+    const draft={
       _branch:getActiveBranchId(),
       contract_type: contractType,
       subject_kind: subCat,
       subject_id: subjectId,
       subject_name: subjectName,
-      title: buildContractTitle(contractType, subjectName, todayStr()),
+      title: cleanLabel(buildContractTitle(contractType, subjectName, todayStr())),
       contract_date: todayStr(),
       start_date: todayStr(),
       end_date: "",
@@ -357,9 +358,10 @@ function ContractsPage() {
       renew_period_months: subCat === "staff" ? 12 : 12,
       // v3.20.36: 리드 원본 ID 보존 (추후 leads_inbox에 promoted_member_id 연결)
       _lead_id: extra?.lead_id || null,
-    });
+    };
+    setEditing(contractType==='member_unified'?withPeriod(draft,draft.start_date,3):draft);
   }
-  useBranchWatch(() => {setEditing(null);setSignRole(null);void loadAll();});
+  useBranchWatch(() => {setEditing(null);void loadAll();});
 
   async function loadAll() {
     setLoading(true);setLoadError('');
@@ -482,7 +484,7 @@ function ContractsPage() {
     thisMonth: contracts.filter(c => c.contract_date?.startsWith(new Date().toISOString().slice(0,7))).length,
   }), [contracts]);
 
-  function canSign(ed:any,notify=true){
+  function canSign(ed:any,notify=true,requireConsent=true){
     const missing:string[]=[];const fd=ed?.form_data||{};const required=CONTRACT_CHECKS[ed?.contract_type];
     if(!required||ed?._viewOnly||ed._branch!==getActiveBranchId())return false;
     if(!ed.subject_name?.trim()||!ed.contract_date)missing.push('대상 이름과 계약일');
@@ -497,32 +499,46 @@ function ContractsPage() {
       const keys=ed.contract_type==='employment_daily'?['work_days_hours','daily_hours','wage_terms','break_time','leave_terms','pay_day','pay_method','workplace','duty','insurance_terms']:['weekday_hours','saturday_hours','leave_terms','pay_day','pay_method','workplace','duty','insurance_terms'];
       if(!ed.start_date||keys.some(k=>!String(fd[k]??'').trim())||(ed.contract_type!=='employment_daily'&&!(Number(fd.base_salary)>0)))missing.push('근무일·시간·휴게·임금·지급·휴일 정보');
     }
-    for(const c of required)if(fd[c.key]!==true)missing.push(c.label);
+    if(requireConsent)for(const c of required)if(fd[c.key]!==true)missing.push(c.label);
     if(missing.length&&notify)alert('서명 전 확인: '+missing.join(' / '));
     return !missing.length;
   }
   function documentKey(ed:any){return JSON.stringify([ed.contract_type,ed.title,ed.subject_kind,ed.subject_id,ed.subject_name,ed.contract_date,ed.start_date,ed.end_date,ed.body,ed.form_data,ed.auto_renew,ed.renew_period_months]);}
-  function beginSign(role:'signature'|'counter_signature'){
-    if(!canSign(editing))return;
-    setEditing((ed:any)=>({...ed,title:ed.title||buildContractTitle(ed.contract_type,ed.subject_name,ed.contract_date),_view:'preview'}));setSignRole(role);
+  function field(k:string,label:string,type='text'){
+    return <label key={k}>{label}<input type={type} min={type==='number'?1:undefined} value={editing.form_data?.[k]??''} onChange={e=>{const value=type==='number'?(e.target.value===''?'':Number(e.target.value)):e.target.value;const fd={...editing.form_data,[k]:value};if(k==='plan_name')fd.plan=value;if(k==='sessions'||k==='per_session_amount')fd.total_amount=Number(fd.sessions||0)*Number(fd.per_session_amount||0);setEditing({...editing,form_data:fd});}}/></label>;
   }
-  async function save(){if(saveLock.current)return;saveLock.current=true;try{await persist();}finally{saveLock.current=false;}}
+  function chooseTarget(id:string){
+    const found=(editing.subject_kind==='staff'?staffList:members).find((row:any)=>row.id===id);
+    const staff=editing.subject_kind==='staff';
+    const fd={...editing.form_data,...(staff?{worker_phone:found?.phone||'',staff_name:found?.name||'',staff_role:found?.role||'',hire_date:found?.hire_date||editing.start_date}:{member_name:found?.name||'',phone:found?.phone||'',birth:found?.birth||'',birth_date:found?.birth||'',guardian:found?.guardian_name||'',guardian_name:found?.guardian_name||'',guardian_relation:found?.guardian_relation||'',address:found?.address||'',member_type:found?.member_type||''})};
+    const next={...editing,_picked:id,subject_id:found?.source_type==='lead'?'':found?.id||'',_lead_id:found?.source_type==='lead'?found.lead_id:null,subject_name:found?.name||'',form_data:fd,signature:'',counter_signature:'',_signatureKey:null};
+    if(staff&&found?.hire_date&&editing.contract_type.startsWith('employment'))next.start_date=String(found.hire_date).slice(0,10);
+    if(found&&['summary','staff_privacy'].includes(next.contract_type)&&canSign(next,false,false))nextStep(next);
+    else setEditing(next);
+  }
+  function choosePlan(id:string){
+    const p=plans.find(x=>x.id===id);if(!p){setEditing({...editing,_manualPlan:true,form_data:{...editing.form_data,_selected_plan_id:''}});return;}
+    const sessions=Number(p.total_sessions||0),total=Number(p.price||0),months=Number(p.valid_months||p.validity_months)||(sessions<=5?2:sessions<=10?3:sessions<=20?6:12);
+    setEditing(withPeriod({...editing,_manualPlan:false,form_data:{...editing.form_data,_selected_plan_id:p.id,plan:p.name,plan_name:p.name,sessions,total_amount:total,per_session_amount:sessions>0?Math.round(total/sessions):0,sessions_per_week:p.sessions_per_week||(p.name?.includes('주2')?2:1)}},editing.start_date,months));
+  }
+  function nextStep(ed=editing){
+    if(!canSign(ed,true,false))return;
+    setEditing({...ed,title:ed._customTitle&&ed.title?.trim()?ed.title:cleanLabel(buildContractTitle(ed.contract_type,ed.subject_name,ed.contract_date)),signature:'',counter_signature:'',_signatureKey:null,_view:'preview'});
+  }
+  function backToEdit(){
+    if((editing.signature||editing.counter_signature)&&!confirm('정보를 수정하면 현재 입력한 서명과 동의가 초기화됩니다. 계속할까요?'))return;
+    const fd={...editing.form_data};for(const c of CONTRACT_CHECKS[editing.contract_type]||[])fd[c.key]=false;
+    setEditing({...editing,_view:'edit',form_data:fd,signature:'',counter_signature:'',_signatureKey:null});
+  }
+  function updateSignature(role:'signature'|'counter_signature',image:string){
+    setEditing((ed:any)=>{if(!ed||ed._viewOnly||!canSign(ed,false))return ed;const key=documentKey(ed);const same=key===ed._signatureKey;return {...ed,signature:same?ed.signature:'',counter_signature:same?ed.counter_signature:'',[role]:image,_signatureKey:key};});
+  }
+  async function save(){if(saveLock.current)return;saveLock.current=true;setIsSaving(true);try{await persist();}catch{alert('저장하지 못했습니다. 계약서 목록을 확인한 뒤 다시 시도해주세요.');}finally{saveLock.current=false;setIsSaving(false);}}
   async function persist() {
     if(!editing||editing._viewOnly||!ACTIVE_CONTRACT_TYPES.some(t=>t.v===editing.contract_type))return;
     if(!editing.id&&editing.contract_type==='member_unified'&&!editing.body.includes(AQUA_REFUND))return alert('최신 환불 조항을 확인해주세요.');
     const signed=!!(editing.signature&&editing.counter_signature)&&editing._signatureKey===documentKey(editing);
     if((editing.signature||editing.counter_signature)&&(!signed||!canSign(editing)))return alert('본문·조건이 변경되었거나 서명이 부족합니다. 양쪽 서명을 다시 받아주세요.');
-    // ✅ v3.39.2: 저장 직전 title이 비어있거나 신규 규칙 미적용 시 자동 생성
-    if (editing) {
-      const ct = editing.contract_type;
-      const shouldAutoRename = !editing.signature && !editing.counter_signature && (ct === "member_unified" || ct === "ground_care");
-      if (shouldAutoRename) {
-        const expected = buildContractTitle(ct, editing.subject_name || "", editing.contract_date);
-        if (!editing.title || editing.title !== expected) {
-          editing.title = expected;
-        }
-      }
-    }
     if (!editing.subject_name) return alert("대상(회원/직원)명을 입력해 주세요");
     if (!editing.title) return alert("계약서 제목을 입력해 주세요");
 
@@ -571,7 +587,7 @@ function ContractsPage() {
     const saveQuery=editing.id?supabase.from('contracts').update(payload).eq('id',editing.id).eq('branch_id',branchId).eq('status','draft'):supabase.from('contracts').insert(payload);
     const {data,error}=await saveQuery.select('id,status,body,signature,counter_signature').single();
     if(error||!data||data.status!==payload.status||data.body!==payload.body||(signed&&(data.signature!==payload.signature||data.counter_signature!==payload.counter_signature)))return alert('계약서 저장 확인에 실패했습니다. 다시 저장하기 전에 계약서 목록을 확인해주세요.');
-    setEditing({...editing,id:data.id,body:data.body,status:data.status,_view:'preview',_viewOnly:signed});
+    setEditing({...editing,id:data.id,body:data.body,status:data.status,_view:signed?'preview':'edit',_viewOnly:signed});
     alert(signed?'서명 완료본을 계약서 목록에 저장했습니다. PDF 저장 또는 인쇄로 사본을 교부하세요.':'초안을 저장했습니다.');
     void loadAll();
   }
@@ -605,7 +621,12 @@ function ContractsPage() {
   }
 
   return (
-    <main className="max-w-7xl mx-auto px-3 md:px-6 py-6 md:py-10">
+    <main className="ct-page max-w-7xl mx-auto px-3 md:px-6 py-6 md:py-10">
+      <style>{`
+.ct-page,.ct-overlay{color:#334155;font-variant-numeric:tabular-nums}.ct-page{background:#f8fafc}.ct-page svg,.ct-dialog svg{stroke-width:1.75;flex-shrink:0}.ct-card,.ct-paper{min-width:0;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:16px;box-shadow:0 1px 2px rgba(15,23,42,.04)}.ct-group{margin-bottom:12px}.ct-group.member{background:#f0f9ff;border-color:#bae6fd}.ct-group h2,.ct-card h3,.ct-dialog h2{display:flex;align-items:center;gap:7px;font-weight:750;color:#0f172a}.ct-group h2{margin-bottom:10px}.ct-group-grid,.ct-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.ct-group-grid .ct-button{text-align:left;justify-content:flex-start;white-space:normal}.ct-group-grid .ct-button span{flex:1}.ct-kpi{display:flex;align-items:center;gap:10px;color:#64748b}.ct-kpi strong{display:block;font-size:24px;font-weight:750;color:#0f172a}.ct-kpi .ct-accent{color:#0284c7}.ct-button{display:inline-flex;justify-content:center;align-items:center;gap:6px;min-height:42px;padding:7px 12px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-weight:650;font-size:14px}.ct-button:not(:disabled):hover{background:#f0f9ff;color:#0369a1}.ct-button.primary{background:#0284c7;border-color:#0284c7;color:white}.ct-button.primary:not(:disabled):hover{background:#0369a1;color:white}.ct-button:disabled{opacity:.45;cursor:not-allowed}
+.ct-overlay{position:fixed;inset:0;z-index:160;display:grid;place-items:center;background:#0f172a66;padding:18px}.ct-dialog{width:min(100%,880px);height:min(920px,94vh);height:min(920px,94dvh);display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:#f8fafc;border-radius:14px;overflow:hidden}.ct-header,.ct-footer{background:#fff;padding:10px 16px}.ct-header{border-bottom:1px solid #e2e8f0;padding-top:max(10px,env(safe-area-inset-top))}.ct-footer{border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;gap:8px;padding-bottom:max(10px,env(safe-area-inset-bottom))}.ct-row,.ct-actions{display:flex;align-items:center;gap:8px}.ct-row{justify-content:space-between}.ct-row h2 svg{color:#0284c7}.ct-steps{display:grid;grid-template-columns:1fr 1fr;margin-top:8px;gap:7px;font-size:13px}.ct-steps li{padding:6px 8px;border:1px solid #e2e8f0;border-radius:10px;color:#64748b}.ct-steps li[aria-current=step]{background:#f0f9ff;border-color:#0284c7;color:#0369a1;font-weight:700}.ct-steps small{font-size:10px;color:#64748b}.ct-content{overflow-y:auto;overscroll-behavior:contain;min-height:0;padding:14px;display:grid;align-content:start;gap:12px}.ct-content h3{margin-bottom:9px}.ct-grid label,.ct-card>label,.ct-dates span{display:block;font-size:13px;font-weight:650}.ct-content input:not([type=checkbox]),.ct-content select,.ct-dates output{width:100%;display:block;min-height:44px;margin-top:4px;border:1px solid #e2e8f0;border-radius:10px;background:#fff;padding:8px;font-size:16px;font-weight:400;min-width:0;color:#0f172a}.ct-dates{margin-top:10px;grid-template-columns:repeat(3,minmax(0,1fr))}.ct-dates output,.ct-summary{background:#f0f9ff;color:#0369a1}.ct-summary{padding:8px;border-radius:10px;margin-top:8px;font-size:13px}.ct-dialog details summary{cursor:pointer;font-size:13px;font-weight:650;padding:6px 0}.ct-dialog details .ct-button{margin-top:8px}.ct-paper{padding:clamp(15px,4vw,32px)}.ct-paper>h3{color:#0f172a;font-size:19px;font-weight:750}.ct-metadata{display:flex;flex-wrap:wrap;gap:10px 18px;border-bottom:1px solid #e2e8f0;padding:0 0 12px;margin-bottom:14px}.ct-metadata dt{color:#64748b;font-size:12px}.ct-metadata dd{font-size:14px;color:#0f172a;font-weight:650}.ct-document{font-size:14px;line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere}.ct-checks label{display:flex;align-items:center;gap:9px;min-height:40px;border-top:1px solid #f1f5f9;font-weight:500}.ct-checks input{width:19px;height:19px;accent-color:#0284c7;flex-shrink:0}.ct-signatures h4{margin-bottom:5px;font-size:13px;font-weight:700}.ct-pad-surface{height:clamp(145px,23vh,225px);border-radius:10px;border:2px dashed #cbd5e1;background:#fff;overflow:hidden}.ct-pad-surface canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}.ct-pad-surface img,.ct-signatures>div>img{width:100%;height:100%;max-height:220px;object-fit:contain}.ct-pad .ct-button{margin-top:6px}.ct-note{font-size:12px;color:#64748b;margin-top:8px}
+@media(max-width:1024px){.ct-overlay{padding:0}.ct-dialog{width:100%;height:100vh;height:100dvh;border-radius:0}.ct-signatures{grid-template-columns:1fr}}@media(max-width:525px){.ct-grid,.ct-dates{grid-template-columns:1fr}.ct-group.member .ct-group-grid{grid-template-columns:1fr}.ct-group-grid .ct-button{font-size:12px;padding:6px}.ct-steps small{display:none}.ct-button{padding-inline:8px}}
+`}</style>
       <style jsx global>{`
         /* v3.20.23: Pretendard · Noto Sans KR · Nanum Gothic 고딕 웹폰트 (화면/인쇄 통일) */
         @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/variable/pretendardvariable.css');
@@ -773,37 +794,34 @@ function ContractsPage() {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <h1 className="text-2xl md:text-3xl font-bold text-aqu-900 flex items-center gap-2">
-            <FileSignature className="w-7 h-7 text-emerald-600" /> 계약서 관리
+            <FileSignature className="w-7 h-7 text-sky-600" /> 계약서 관리
           </h1>
           <p className="text-sm text-slate-600">서식을 선택하고 센터 기기에서 직접 서명하세요.</p>
         </div>
 
         {/* KPI */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-          <KPI label="전체 계약서" val={stats.total} icon="📁" color="text-slate-700" />
-          <KPI label="근로계약"   val={stats.staff} icon="👨‍💼" color="text-blue-700" />
-          <KPI label="회원계약"   val={stats.member} icon="👥" color="text-purple-700" />
-          <KPI label="이번달"     val={stats.thisMonth} icon="📅" color="text-emerald-700" />
+          <KPI label="전체 계약서" val={stats.total} icon={FolderOpen} highlight />
+          <KPI label="근로계약" val={stats.staff} icon={BriefcaseBusiness} />
+          <KPI label="회원계약" val={stats.member} icon={Users} />
+          <KPI label="이번 달" val={stats.thisMonth} icon={Calendar} />
         </div>
-
-        {loadError&&<p role="alert" className="rounded border p-2">{loadError}</p>}
-        <section className="no-print grid grid-cols-2 gap-2 mb-4" aria-label="새 계약서 서식">
-          {ACTIVE_CONTRACT_TYPES.map(t=><button key={t.v} type="button" disabled={loading||!!loadError} onClick={()=>openNewByType(t.v,t.cat as 'staff'|'member','','')} className="rounded-xl border bg-white px-4 py-3 text-left font-semibold">{t.l} 작성</button>)}
-        </section>
+        {loadError&&<p role="alert" className="ct-card">{loadError}</p>}
+        {(['member','staff'] as const).map(group=><section key={group} className={`ct-card ct-group ${group}`} aria-label={group==='member'?'회원 계약·안내':'직원·인사 서식'}><h2>{group==='member'?<Users size={18}/>:<BriefcaseBusiness size={18}/>} {group==='member'?'회원 계약·안내':'직원·인사 서식'}</h2><div className="ct-group-grid">{(group==='member'?['member_unified','summary']:['employment','employment_fixed','employment_daily','staff_privacy']).map(key=>{const t=ACTIVE_CONTRACT_TYPES.find(x=>x.v===key);if(!t)return null;return <button key={key} type="button" disabled={loading||!!loadError} onClick={()=>openNewByType(t.v,group,'','')} className="ct-button"><FileText size={17}/><span>{cleanLabel(t.l)} 작성</span><ArrowRight size={15}/></button>;})}</div></section>)}
         <p className="mb-3 text-xs text-slate-500">기존 서명 문서와 종료된 서식은 이력으로 보존합니다.</p>
         {/* 필터 */}
-        <div className="bg-white rounded-xl border border-emerald-100 p-3 mb-4 flex flex-wrap items-center gap-2">
+        <div className="bg-white rounded-xl border border-slate-200 p-3 mb-4 flex flex-wrap items-center gap-2">
           {(["all","staff","member","other"] as const).map(c => (
             <button key={c} onClick={() => { setFilterCat(c); setFilterType(""); }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${filterCat === c ? "bg-emerald-600 text-white" : "bg-white border border-gray-200 text-gray-600 hover:bg-gray-50"}`}>
-              {c === "all" ? "전체" : c === "staff" ? "👨‍💼 직원" : c === "member" ? "👥 회원" : "기타"}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${filterCat === c ? "bg-sky-600 text-white" : "bg-white border border-gray-200 text-gray-600 hover:bg-gray-50"}`}>
+              {c === "all" ? "전체" : c === "staff" ? "직원" : c === "member" ? "회원" : "기타"}
             </button>
           ))}
           <select value={filterType} onChange={e => setFilterType(e.target.value)}
             className="px-3 py-1.5 border border-gray-200 rounded-lg text-xs">
             <option value="">전체 유형</option>
             {CONTRACT_TYPES.filter(t => filterCat === "all" || t.cat === filterCat).map(t => (
-              <option key={t.v} value={t.v}>{t.l}</option>
+              <option key={t.v} value={t.v}>{cleanLabel(t.l)}</option>
             ))}
           </select>
           <div className="flex items-center gap-1 flex-1 min-w-[180px]">
@@ -816,7 +834,7 @@ function ContractsPage() {
       </div>
 
       {/* 리스트 */}
-      <div className="bg-white rounded-xl border border-emerald-100 overflow-hidden no-print">
+      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden no-print">
         {loading ? (
           <div className="p-8 text-center text-gray-400">불러오는 중...</div>
         ) : filtered.length === 0 ? (
@@ -827,7 +845,7 @@ function ContractsPage() {
           </div>
         ) : (
           <table className="w-full text-sm">
-            <thead className="bg-emerald-50/60 border-b border-emerald-100">
+            <thead className="bg-sky-50/60 border-b border-slate-200">
               <tr>
                 <th className="text-left px-3 py-2 text-xs font-semibold text-gray-700">유형</th>
                 <th className="text-left px-3 py-2 text-xs font-semibold text-gray-700">대상</th>
@@ -840,10 +858,10 @@ function ContractsPage() {
             </thead>
             <tbody>
               {filtered.map(c => (
-                <tr key={c.id} className="border-t border-gray-100 hover:bg-emerald-50/30">
+                <tr key={c.id} className="border-t border-gray-100 hover:bg-sky-50/30">
                   <td className="px-3 py-2">
-                    <span className={`text-[10px] px-1.5 py-0.5 rounded border ${typeColor(c.contract_type)}`}>
-                      {typeLabel(c.contract_type)}
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded border ${"bg-slate-50 text-slate-700 border-slate-200"}`}>
+                      {cleanLabel(typeLabel(c.contract_type))}
                     </span>
                   </td>
                   <td className="px-3 py-2 font-medium text-slate-800">{c.subject_name}</td>
@@ -911,7 +929,7 @@ function ContractsPage() {
                       }
                       const viewOnly=c.status==='signed'||!ACTIVE_CONTRACT_TYPES.some(t=>t.v===c.contract_type)||c.form_data?.template_revision!==CONTRACT_REVISION;
                       setEditing({...safe,_branch:getActiveBranchId(),_viewOnly:viewOnly,_view:viewOnly?'preview':'edit'});
-                    }} className="text-xs text-emerald-600 hover:text-emerald-800 mr-2">보기/편집</button>
+                    }} className="text-xs text-sky-600 hover:text-sky-800 mr-2">보기/편집</button>
                     {c.status==="draft"&&c.form_data?.template_revision===CONTRACT_REVISION&&<button onClick={() => del(c)} className="text-red-400 hover:text-red-600" title="삭제">
                       <Trash2 className="w-3.5 h-3.5 inline" />
                     </button>}
@@ -923,1023 +941,62 @@ function ContractsPage() {
         )}
       </div>
 
-      {/* 편집 모달 */}
-      {editing && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-3">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[90vh] overflow-hidden flex flex-col">
-            <div className="no-print px-5 py-3 border-b border-gray-100 flex items-center justify-between bg-gradient-to-r from-emerald-50 to-teal-50">
-              <div className="flex items-center gap-2">
-                <FileSignature className="w-5 h-5 text-emerald-600" />
-                <div className="font-bold text-slate-900">{editing.id ? "계약서 편집" : "새 계약서 작성"}</div>
-              </div>
-              <div className="flex gap-1">
-                <button onClick={handlePrint} className="px-2 py-1 border border-gray-200 rounded text-xs hover:bg-gray-50 flex items-center gap-1">
-                  <Printer className="w-3.5 h-3.5" /> 인쇄
-                </button>
-                <button onClick={() => setEditing(null)} className="p-1.5 hover:bg-white/70 rounded">
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <fieldset disabled={editing._viewOnly} className="min-w-0 flex-1 overflow-y-auto p-4 space-y-3">
-              <div className="no-print grid grid-cols-2 gap-2">
-                <label className="text-xs">
-                  <span className="text-gray-600 font-semibold">유형 *</span>
-                  <select value={editing.contract_type}
-                    onChange={e => {
-                      const newType = e.target.value;
-                      if(!editing.id){openNewByType(newType,editing.subject_kind,editing.subject_id,editing.subject_name);return;}
-                      const useTemplate = !editing.id && (!editing.body || Object.values(TEMPLATES).includes(editing.body));
-                      setEditing({ ...editing, contract_type: newType, body: useTemplate && TEMPLATES[newType] ? TEMPLATES[newType] : editing.body });
-                    }}
-                    className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm">
-                    {(editing._viewOnly?CONTRACT_TYPES.filter(t=>t.v===editing.contract_type):ACTIVE_CONTRACT_TYPES.filter(t=>t.cat===editing.subject_kind)).map(t => (
-                      <option key={t.v} value={t.v}>{t.l}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="text-xs">
-                  <span className="text-gray-600 font-semibold">상태</span>
-                  <select disabled value={editing.status}
-                    onChange={e => setEditing({ ...editing, status: e.target.value })}
-                    className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm">
-                    <option value="draft">📝 초안</option>
-                    <option value="sent">📤 발송/전달</option>
-                    <option value="signed">✓ 서명완료</option>
-                  </select>
-                </label>
-              </div>
-
-              {/* v3.20.36: 회원/직원 검색 셀렉터 - 정규/체험/상담 모두 노출 · lead 클릭 시 form_data 자동 매핑 */}
-              <div className="no-print grid grid-cols-1 md:grid-cols-2 gap-2">
-                <label className="text-xs">
-                  <span className="text-gray-600 font-semibold">대상자 검색 (클릭 시 자동 입력)</span>
-                  <select value={editing.subject_id || editing._lead_id || ""}
-                    onChange={e => {
-                      const val = e.target.value;
-                      const list = editing.subject_kind === "staff" ? staffList : members;
-                      const found = list.find((x: any) => x.id === val);
-                      if (found) {
-                        const fd = { ...(editing.form_data || {}) };
-                        if (editing.subject_kind === "staff") {
-                          fd.worker_phone = found.phone || fd.worker_phone;
-                          fd.staff_name = found.name || fd.staff_name;
-                          fd.staff_role = found.role || fd.staff_role;
-                          fd.hire_date = found.hire_date || fd.hire_date;
-                        } else {
-                          // v3.20.36: 정규 회원 또는 leads_inbox 리드 상관없이 form_data 모든 필드 병합
-                          fd.member_name = found.name || fd.member_name;
-                          fd.phone = found.phone || fd.phone;
-                          fd.birth = found.birth || fd.birth;
-                          fd.birth_date = found.birth || fd.birth_date;
-                          fd.guardian = found.guardian_name || fd.guardian;
-                          fd.guardian_name = found.guardian_name || fd.guardian_name;
-                          fd.guardian_relation = found.guardian_relation || fd.guardian_relation;
-                          fd.address = found.address || fd.address;
-                          fd.member_type = found.member_type || fd.member_type;
-                        }
-                        setEditing({
-                          ...editing,
-                          subject_id: found.source_type === "lead" ? "" : found.id,
-                          _lead_id: found.source_type === "lead" ? found.lead_id : null,
-                          subject_name: found.name,
-                          title: buildContractTitle(editing.contract_type, found.name, editing.contract_date),
-                          form_data: fd,
-                        });
-                      } else {
-                        setEditing({ ...editing, subject_id: "", _lead_id: null });
-                      }
-                    }}
-                    className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm">
-                    <option value="">— {editing.subject_kind === "staff" ? "직원" : "회원 (정규/체험/상담대기)"} 선택 —</option>
-                    {(editing.subject_kind === "staff" ? staffList : members).map((x: any) => {
-                      const badge = x._badge ? `[${x._badge}] ` : "";
-                      return <option key={x.id} value={x.id}>{badge}{x.name}{x.phone ? ` (${x.phone})` : ""}</option>;
-                    })}
-                  </select>
-                </label>
-                <label className="text-xs">
-                  <span className="text-gray-600 font-semibold">대상자명 *</span>
-                  <input type="text" value={editing.subject_name}
-                    onChange={e => setEditing({ ...editing, subject_name: e.target.value })}
-                    placeholder="회원명 또는 직원명"
-                    className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm" />
-                </label>
-              </div>
-              <div className="no-print">
-                <label className="text-xs">
-                  <span className="text-gray-600 font-semibold">계약서 제목 *</span>
-                  <input type="text" value={editing.title}
-                    onChange={e => setEditing({ ...editing, title: e.target.value })}
-                    placeholder="예: 2026년 근로계약서 (윤성은)"
-                    className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm" />
-                </label>
-              </div>
-
-              <div className="no-print grid grid-cols-3 gap-2">
-                <label className="text-xs">
-                  <span className="text-gray-600 font-semibold">계약일 *</span>
-                  <input type="date" value={editing.contract_date}
-                    onChange={e => {
-                      const newDate = e.target.value;
-                      // ✅ v3.39.2: 계약일 변경 시 수중/지상 계약서 title 자동 갱신
-                      const shouldAutoRename = editing.contract_type === "member_unified" || editing.contract_type === "ground_care";
-                      const newTitle = shouldAutoRename
-                        ? buildContractTitle(editing.contract_type, editing.subject_name || "", newDate)
-                        : editing.title;
-                      setEditing({ ...editing, contract_date: newDate, title: newTitle });
-                    }}
-                    className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm" />
-                </label>
-                <label className="text-xs">
-                  <span className="text-gray-600 font-semibold">시작일</span>
-                  <input type="date" value={editing.start_date || ""}
-                    onChange={e => setEditing({ ...editing, start_date: e.target.value })}
-                    className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm" />
-                </label>
-                <label className="text-xs">
-                  <span className="text-gray-600 font-semibold">종료일</span>
-                  <input type="date" value={editing.end_date || ""}
-                    onChange={e => setEditing({ ...editing, end_date: e.target.value })}
-                    className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm" />
-                </label>
-              </div>
-
-              {/* 인쇄용 헤더 */}
-              <div className="print-only mb-3 text-center">
-                <div className="text-xl font-bold mb-1">{editing.title}</div>
-                <div className="text-xs text-gray-600">아쿠수중운동센터 · 계약일 {editing.contract_date}</div>
-                <hr className="my-2 border-black" />
-              </div>
-
-              {/* ✅ v3.20.15: 상담신청서처럼 필드별 입력폼 (근로계약서) */}
-              {(editing.contract_type.startsWith('employment')||editing.contract_type==='staff_privacy')&&<div className="no-print grid grid-cols-2 gap-2 rounded-xl border p-3">
-                {(editing.contract_type==='staff_privacy'? [['staff_role','소속·직책']]:[['workplace','근무장소'],['duty','업무'],...(editing.contract_type==='employment_daily'?[['work_days_hours','근무일과 시작·종료 시각'],['daily_hours','일 소정근로시간'],['break_time','휴게 시작·종료'],['wage_terms','시급 또는 일급과 금액']]:[['weekday_hours','근무일별 시작·종료 및 휴게'],['saturday_hours','토요일 근무 또는 휴무'],['base_salary','월 기본급(원)'],['meal_allowance','식대(원)']]),['leave_terms','유급휴일·연차유급휴가'],['pay_day','지급일·임금 계산기간'],['pay_method','지급방법'],['insurance_terms','사회보험 적용'],['employer_name','사업주 상호'],['employer_ceo','대표자'],['worker_phone','근로자 연락처']]).map(([k,label])=><label key={k} className="text-xs">{label}<input className="block w-full rounded border px-2 py-2" value={editing.form_data?.[k]??''} onChange={e=>setEditing({...editing,form_data:{...editing.form_data,[k]:e.target.value}})}/></label>)}
-              </div>}
-
-              {/* v3.20.21: NDA 비밀유지서약서 자동 폼 */}
-              {editing.contract_type === "nda" && editing.form_data && (
-                <div className="no-print border-2 border-purple-100 rounded-lg p-3 bg-purple-50/30 space-y-2">
-                  <div className="text-xs font-bold text-purple-800 mb-2">🔒 비밀유지서약서(NDA) 필드</div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                    <label className="text-xs"><span className="text-gray-600 font-semibold">근로자 연락처</span>
-                      <input type="tel" value={editing.form_data.worker_phone || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, worker_phone: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded text-sm" />
-                    </label>
-                    <label className="text-xs"><span className="text-gray-600 font-semibold">유지 기간(년)</span>
-                      <input type="number" value={editing.form_data.duration_years || 3}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, duration_years: Number(e.target.value) } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded text-sm" />
-                    </label>
-                  </div>
-                  <label className="text-xs block"><span className="text-gray-600 font-semibold">비밀정보 범위</span>
-                    <textarea value={editing.form_data.confidential_scope || ""} rows={2}
-                      onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, confidential_scope: e.target.value } })}
-                      className="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded text-sm" />
-                  </label>
-                  <label className="text-xs block"><span className="text-gray-600 font-semibold">위반 시 제재</span>
-                    <input type="text" value={editing.form_data.penalty || ""}
-                      onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, penalty: e.target.value } })}
-                      className="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded text-sm" />
-                  </label>
-                </div>
-              )}
-
-              {/* v3.20.21: 사직서 자동 폼 */}
-              {editing.contract_type === "resignation" && editing.form_data && (
-                <div className="no-print border-2 border-orange-100 rounded-lg p-3 bg-orange-50/30 space-y-2">
-                  <div className="text-xs font-bold text-orange-800 mb-2">📝 사직서 필드</div>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                    <label className="text-xs"><span className="text-gray-600 font-semibold">연락처</span>
-                      <input type="tel" value={editing.form_data.worker_phone || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, worker_phone: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded text-sm" />
-                    </label>
-                    <label className="text-xs"><span className="text-gray-600 font-semibold">생년월일</span>
-                      <input type="date" value={editing.form_data.birth_date || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, birth_date: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded text-sm" />
-                    </label>
-                    <label className="text-xs"><span className="text-gray-600 font-semibold">입사일</span>
-                      <input type="date" value={editing.form_data.hire_date || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, hire_date: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded text-sm" />
-                    </label>
-                    <label className="text-xs"><span className="text-gray-600 font-semibold">마지막 근무일</span>
-                      <input type="date" value={editing.form_data.last_work_date || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, last_work_date: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded text-sm" />
-                    </label>
-                    <label className="text-xs md:col-span-2"><span className="text-gray-600 font-semibold">퇴사 사유</span>
-                      <input type="text" value={editing.form_data.reason || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, reason: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded text-sm" />
-                    </label>
-                  </div>
-                  <label className="text-xs block"><span className="text-gray-600 font-semibold">인수인계 계획</span>
-                    <textarea value={editing.form_data.handover_notes || ""} rows={2}
-                      onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, handover_notes: e.target.value } })}
-                      className="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded text-sm" />
-                  </label>
-                </div>
-              )}
-
-              {/* v3.20.21: 시말서 자동 폼 */}
-              {editing.contract_type === "incident" && editing.form_data && (
-                <div className="no-print border-2 border-red-100 rounded-lg p-3 bg-red-50/30 space-y-2">
-                  <div className="text-xs font-bold text-red-800 mb-2">⚠️ 시말서 필드</div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                    <label className="text-xs"><span className="text-gray-600 font-semibold">연락처</span>
-                      <input type="tel" value={editing.form_data.worker_phone || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, worker_phone: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded text-sm" />
-                    </label>
-                    <label className="text-xs"><span className="text-gray-600 font-semibold">사건 발생일</span>
-                      <input type="date" value={editing.form_data.incident_date || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, incident_date: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded text-sm" />
-                    </label>
-                  </div>
-                  <label className="text-xs block"><span className="text-gray-600 font-semibold">사건 경위</span>
-                    <textarea value={editing.form_data.incident_desc || ""} rows={3}
-                      onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, incident_desc: e.target.value } })}
-                      className="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded text-sm" />
-                  </label>
-                  <label className="text-xs block"><span className="text-gray-600 font-semibold">원인 및 반성</span>
-                    <textarea value={editing.form_data.cause || ""} rows={2}
-                      onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, cause: e.target.value } })}
-                      className="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded text-sm" />
-                  </label>
-                  <label className="text-xs block"><span className="text-gray-600 font-semibold">서약 사항</span>
-                    <input type="text" value={editing.form_data.pledge || ""}
-                      onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, pledge: e.target.value } })}
-                      className="w-full mt-1 px-2 py-1.5 border border-gray-200 rounded text-sm" />
-                  </label>
-                </div>
-              )}
-
-              {/* ✨ v3.33.0: 통합 회원이용계약서(4페이지) - 요금제 라디오 + 기본정보 + 4페이지 동의 */}
-              {editing.contract_type === "member_unified" && editing.form_data && (
-                <div className="no-print border-2 border-purple-200 rounded-2xl p-4 bg-gradient-to-br from-purple-50 via-fuchsia-50/40 to-blue-50/40 space-y-4">
-                  <div className="flex items-center gap-2 text-sm font-bold text-purple-900">
-                    <span className="text-lg">📋</span> 통합 회원이용계약서
-                    <span className="text-[10px] bg-purple-600 text-white px-2 py-0.5 rounded-full ml-1">4페이지 자동 구성</span>
-                  </div>
-
-                  {/* ✅ v3.39.3: 수중재활 계약서 회원권 UI를 지상재활과 동일한 카드형으로 통일 */}
-                  <div className="bg-white rounded-xl p-3 border border-purple-200">
-                    <div className="text-xs font-bold text-slate-700 mb-2">🎯 회원권 선택 (필수) <span className="text-[10px] text-slate-500 font-normal">/settings/catalog에 등록된 수중재활 회원권 자동 로드 · 수동 편집 가능</span></div>
-
-                    <select
-                      value={editing.form_data._selected_plan_id || ""}
-                      onChange={(e) => {
-                        const planId = e.target.value;
-                        if (!planId) {
-                          setEditing({ ...editing, form_data: { ...editing.form_data, _selected_plan_id: "" } });
-                          return;
-                        }
-                        const pl = plans.find((pp: any) => pp.id === planId);
-                        if (!pl) return;
-                        const sess = Number(pl.total_sessions || 4);
-                        const totalAmt = Number(pl.price || 0);
-                        const perAmt = sess > 0 ? Math.round(totalAmt / sess) : 0;
-                        // 회원권별 권장 유효기간 자동 매핑
-                        const vm = sess <= 5 ? 2 : sess <= 10 ? 3 : sess <= 20 ? 6 : 12;
-                        setEditing({
-                          ...editing,
-                          form_data: {
-                            ...editing.form_data,
-                            _selected_plan_id: planId,
-                            plan: pl.name || "",
-                            plan_name: pl.name || "",
-                            per_session_amount: perAmt,
-                            sessions: sess,
-                            sessions_per_week: pl.sessions_per_week || (pl.name?.includes("주2") ? 2 : 1),
-                            total_amount: totalAmt,
-                            valid_months: vm,
-                          }
-                        });
-                      }}
-                      className="w-full px-3 py-2 border-2 border-purple-300 rounded-lg text-sm bg-white focus:border-purple-500 focus:outline-none mb-2">
-                      <option value="">-- 등록된 수중재활 회원권 선택 --</option>
-                      {plans.filter((p: any) => (p.category || "aqua") === "aqua").map((p: any) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} · {Number(p.total_sessions || 0)}회 · ₩{Number(p.price || 0).toLocaleString()}
-                        </option>
-                      ))}
-                    </select>
-                    <div className="text-[10px] text-slate-500 mb-3">
-                      💡 회원권 선택 시 회원권명·회당 단가·총 회수·결제금액·유효기간이 자동 바인딩됩니다. 아래 입력란에서 수동 수정 가능합니다.
-                    </div>
-
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">회원권명</span>
-                        <input type="text" value={editing.form_data.plan_name || editing.form_data.plan || ""}
-                          onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, plan_name: e.target.value, plan: e.target.value } })}
-                          placeholder="예: STANDARD / 주2회권 / VIP"
-                          className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                      </label>
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">총 회수</span>
-                        <input type="number" min={1} value={editing.form_data.sessions || 0}
-                          onChange={e => {
-                            const sess = Number(e.target.value) || 0;
-                            const perAmt = Number(editing.form_data.per_session_amount || 0);
-                            const vm = sess <= 5 ? 2 : sess <= 10 ? 3 : sess <= 20 ? 6 : 12;
-                            setEditing({ ...editing, form_data: { ...editing.form_data, sessions: sess, total_amount: perAmt * sess, valid_months: vm } });
-                          }}
-                          className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                      </label>
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">회당 단가 ₩</span>
-                        <input type="number" min={0} step={1000} value={editing.form_data.per_session_amount || 0}
-                          onChange={e => {
-                            const perAmt = Number(e.target.value) || 0;
-                            const sess = Number(editing.form_data.sessions || 0);
-                            setEditing({ ...editing, form_data: { ...editing.form_data, per_session_amount: perAmt, total_amount: perAmt * sess } });
-                          }}
-                          className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                      </label>
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">총 결제금액</span>
-                        <input type="number" min={0} step={1000} value={editing.form_data.total_amount || 0}
-                          onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, total_amount: Number(e.target.value) || 0 } })}
-                          className="w-full mt-1 px-2 py-1.5 border-2 border-purple-300 rounded-lg text-sm font-bold text-purple-700 bg-white" />
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* ✅ v3.39.3: 유효기간 · 계약일 · 만료일 자동 계산 (지상재활과 동일 로직) */}
-                  <div className="bg-white rounded-xl p-3 border border-purple-200">
-                    <div className="text-xs font-bold text-slate-700 mb-2">📅 이용 기한 (계약일 + 유효기간 = 만료일 자동 계산)</div>
-                    <div className="text-[10px] text-slate-500 mb-2">💡 회원권별 권장 유효기간: 5회권 2개월 · 10회권 3개월 · 20회권 6개월 (자동 매핑, 수동 수정 가능)</div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">계약일 (시작일)</span>
-                        <input type="date" value={editing.form_data.period_start || ""}
-                          onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, period_start: e.target.value } })}
-                          className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                      </label>
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">유효기간 (개월)</span>
-                        <select value={editing.form_data.valid_months || 3}
-                          onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, valid_months: Number(e.target.value) } })}
-                          className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm">
-                          {[1,2,3,4,5,6,9,12].map(m => (
-                            <option key={m} value={m}>{m}개월</option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">만료일 (자동)</span>
-                        <div className="w-full mt-1 px-2 py-1.5 border-2 border-purple-300 rounded-lg text-sm font-bold text-purple-700 bg-purple-50">
-                          {(() => {
-                            const startStr = editing.form_data.period_start;
-                            const months = Number(editing.form_data.valid_months) || 3;
-                            if (!startStr) return "-";
-                            try {
-                              const d = new Date(startStr);
-                              if (isNaN(d.getTime())) return "-";
-                              d.setMonth(d.getMonth() + months);
-                              d.setDate(d.getDate() - 1);
-                              const y = d.getFullYear();
-                              const m = String(d.getMonth() + 1).padStart(2, "0");
-                              const dd = String(d.getDate()).padStart(2, "0");
-                              return `${y}-${m}-${dd}`;
-                            } catch { return "-"; }
-                          })()}
-                        </div>
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* 계약 기간 · 회수 · 금액 */}
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                    <label className="text-xs"><span className="text-slate-600 font-semibold">계약 시작일</span>
-                      <input type="date" value={editing.form_data.period_start || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, period_start: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                    </label>
-                    <label className="text-xs"><span className="text-slate-600 font-semibold">계약 종료일</span>
-                      <input type="date" value={editing.form_data.period_end || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, period_end: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                    </label>
-                    <label className="text-xs"><span className="text-slate-600 font-semibold">총 회수</span>
-                      <input type="number" min={1} max={100} value={editing.form_data.sessions || 4}
-                        onChange={e => {
-                          const sess = Number(e.target.value) || 0;
-                          const perAmt = Number(editing.form_data.per_session_amount || 130000);
-                          setEditing({ ...editing, form_data: { ...editing.form_data, sessions: sess, total_amount: perAmt * sess } });
-                        }}
-                        className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                    </label>
-                    <label className="text-xs"><span className="text-slate-600 font-semibold">총 결제금액</span>
-                      <div className="w-full mt-1 px-2 py-1.5 border-2 border-purple-300 rounded-lg text-sm font-bold text-purple-700 bg-white">
-                        ₩{Number(editing.form_data.total_amount || 0).toLocaleString()}
-                      </div>
-                    </label>
-                  </div>
-
-                  {/* 보호자 · 연락처 · 주소 */}
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                    <label className="text-xs"><span className="text-slate-600 font-semibold">보호자</span>
-                      <input type="text" value={editing.form_data.guardian || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, guardian: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                    </label>
-                    <label className="text-xs"><span className="text-slate-600 font-semibold">관계</span>
-                      <input type="text" placeholder="모·부·본인 등" value={editing.form_data.guardian_relation || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, guardian_relation: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                    </label>
-                    <label className="text-xs"><span className="text-slate-600 font-semibold">연락처</span>
-                      <input type="tel" value={editing.form_data.phone || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, phone: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                    </label>
-                    <label className="text-xs"><span className="text-slate-600 font-semibold">생년월일</span>
-                      <input type="date" value={editing.form_data.birth || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, birth: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                    </label>
-                  </div>
-                  <label className="text-xs block"><span className="text-slate-600 font-semibold">주소</span>
-                    <input type="text" value={editing.form_data.address || ""}
-                      onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, address: e.target.value } })}
-                      className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                  </label>
-
-                  {/* 응급 이송 · 건강정보 */}
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                    <label className="text-xs"><span className="text-slate-600 font-semibold">기저질환</span>
-                      <input type="text" value={editing.form_data.health_note || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, health_note: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                    </label>
-                    <label className="text-xs"><span className="text-slate-600 font-semibold">복용 약물</span>
-                      <input type="text" value={editing.form_data.medications || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, medications: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                    </label>
-                    <label className="text-xs"><span className="text-slate-600 font-semibold">알레르기</span>
-                      <input type="text" value={editing.form_data.allergies || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, allergies: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                    </label>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="text-xs"><span className="text-slate-600 font-semibold">응급 연락처</span>
-                      <input type="tel" value={editing.form_data.emergency_contact || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, emergency_contact: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                    </label>
-                    <label className="text-xs"><span className="text-slate-600 font-semibold">응급연락 관계</span>
-                      <input type="text" value={editing.form_data.emergency_relation || ""}
-                        onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, emergency_relation: e.target.value } })}
-                        className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                    </label>
-                  </div>
-
-                  {/* ✨ v3.34.0: 동의 체크박스는 본문 아래로 이동 - 여기서는 안내만 */}
-                  <div className="bg-sky-50 border border-sky-200 rounded-lg p-3 text-xs text-sky-800">
-                    💡 <b>이용 안내:</b><br/>
-                    <b>1단계</b> 위 정보 입력 (회원/요금제/계약정보/기저질환) →
-                    <b>2단계</b> 아래 계약 본문(4페이지 전문) 정독 →
-                    <b>3단계</b> 본문 마지막에서 동의 체크 및 서명 진행
-                    <br/><br/>
-                    본 통합 계약서는 <b>4페이지 자동 구성</b>으로 인쇄됩니다.
-                    <span className="font-semibold">P1</span> 이용계약서 · <span className="font-semibold">P2</span> 개인정보 · <span className="font-semibold">P3</span> 안전·입수 · <span className="font-semibold">P4</span> 수중재활 응급처치
-                  </div>
-                </div>
-              )}
-
-              {/* ✅ v3.39.2: 지상재활·디바이스케어 계약서 전용 편집 UI */}
-              {editing.contract_type === "ground_care" && editing.form_data && (
-                <div className="bg-emerald-50 border-2 border-emerald-200 rounded-2xl p-4 space-y-3 mb-4 no-print">
-                  <div className="text-sm font-bold text-emerald-900 mb-1">🏋️‍♂️ 지상재활·디바이스케어 계약 정보 입력</div>
-
-                  {/* 회원권 가변 선택 */}
-                  <div className="bg-white rounded-xl p-3 border border-emerald-200">
-                    <div className="text-xs font-bold text-slate-700 mb-2">🎯 회원권 선택 <span className="text-[10px] text-slate-500 font-normal">/settings/catalog에 등록된 지상재활 회원권 자동 로드 · 수동 편집 가능</span></div>
-
-                    <select
-                      value={editing.form_data._selected_plan_id || ""}
-                      onChange={(e) => {
-                        const planId = e.target.value;
-                        if (!planId) {
-                          setEditing({ ...editing, form_data: { ...editing.form_data, _selected_plan_id: "" } });
-                          return;
-                        }
-                        const pl = plans.find((pp: any) => pp.id === planId);
-                        if (!pl) return;
-                        const sess = Number(pl.total_sessions || 10);
-                        const totalAmt = Number(pl.price || 0);
-                        const perAmt = sess > 0 ? Math.round(totalAmt / sess) : 0;
-                        // 회원권별 권장 유효기간 자동 매핑
-                        const vm = sess <= 5 ? 2 : sess <= 10 ? 3 : sess <= 20 ? 6 : 12;
-                        setEditing({
-                          ...editing,
-                          form_data: {
-                            ...editing.form_data,
-                            _selected_plan_id: planId,
-                            plan_name: pl.name || "",
-                            sessions: sess,
-                            per_session_amount: perAmt,
-                            total_amount: totalAmt,
-                            valid_months: vm,
-                          }
-                        });
-                      }}
-                      className="w-full px-3 py-2 border-2 border-emerald-300 rounded-lg text-sm bg-white focus:border-emerald-500 focus:outline-none mb-2">
-                      <option value="">-- 등록된 지상재활 회원권 선택 --</option>
-                      {plans.filter((p: any) => {
-                        const c = (p.category || "").toLowerCase();
-                        return c === "ground" || c === "device";
-                      }).map((p: any) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} · {Number(p.total_sessions || 0)}회 · ₩{Number(p.price || 0).toLocaleString()}
-                        </option>
-                      ))}
-                    </select>
-                    <div className="text-[10px] text-slate-500 mb-3">
-                      💡 회원권 선택 시 회원권명·회당 단가·총 회수·결제금액·유효기간이 자동 바인딩됩니다. 아래 입력란에서 수동 수정 가능합니다.
-                    </div>
-
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">회원권명</span>
-                        <input type="text" value={editing.form_data.plan_name || ""}
-                          onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, plan_name: e.target.value } })}
-                          placeholder="예: 지상재활 10회권"
-                          className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                      </label>
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">총 회수</span>
-                        <input type="number" min={1} value={editing.form_data.sessions || 0}
-                          onChange={e => {
-                            const sess = Number(e.target.value) || 0;
-                            const perAmt = Number(editing.form_data.per_session_amount || 0);
-                            const vm = sess <= 5 ? 2 : sess <= 10 ? 3 : sess <= 20 ? 6 : 12;
-                            setEditing({ ...editing, form_data: { ...editing.form_data, sessions: sess, total_amount: perAmt * sess, valid_months: vm } });
-                          }}
-                          className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                      </label>
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">회당 단가 ₩</span>
-                        <input type="number" min={0} step={1000} value={editing.form_data.per_session_amount || 0}
-                          onChange={e => {
-                            const perAmt = Number(e.target.value) || 0;
-                            const sess = Number(editing.form_data.sessions || 0);
-                            setEditing({ ...editing, form_data: { ...editing.form_data, per_session_amount: perAmt, total_amount: perAmt * sess } });
-                          }}
-                          className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                      </label>
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">총 결제금액</span>
-                        <input type="number" min={0} step={1000} value={editing.form_data.total_amount || 0}
-                          onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, total_amount: Number(e.target.value) || 0 } })}
-                          className="w-full mt-1 px-2 py-1.5 border-2 border-emerald-300 rounded-lg text-sm font-bold text-emerald-700 bg-white" />
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* 유효기간 · 계약일 · 만료일 자동 계산 */}
-                  <div className="bg-white rounded-xl p-3 border border-emerald-200">
-                    <div className="text-xs font-bold text-slate-700 mb-2">📅 이용 기한 (계약일 + 유효기간 = 만료일 자동 계산)</div>
-                    <div className="text-[10px] text-slate-500 mb-2">💡 회원권별 권장 유효기간: 5회권 2개월 · 10회권 3개월 · 20회권 6개월 (자동 매핑, 수동 수정 가능)</div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">계약일 (시작일)</span>
-                        <input type="date" value={editing.form_data.period_start || ""}
-                          onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, period_start: e.target.value } })}
-                          className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                      </label>
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">유효기간 (개월)</span>
-                        <select value={editing.form_data.valid_months || 3}
-                          onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, valid_months: Number(e.target.value) } })}
-                          className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm">
-                          {[1,2,3,4,5,6,9,12].map(m => (
-                            <option key={m} value={m}>{m}개월</option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">만료일 (자동)</span>
-                        <div className="w-full mt-1 px-2 py-1.5 border-2 border-emerald-300 rounded-lg text-sm font-bold text-emerald-700 bg-emerald-50">
-                          {(() => {
-                            const startStr = editing.form_data.period_start;
-                            const months = Number(editing.form_data.valid_months) || 3;
-                            if (!startStr) return "-";
-                            try {
-                              const d = new Date(startStr);
-                              if (isNaN(d.getTime())) return "-";
-                              d.setMonth(d.getMonth() + months);
-                              d.setDate(d.getDate() - 1);
-                              const y = d.getFullYear();
-                              const m = String(d.getMonth() + 1).padStart(2, "0");
-                              const dd = String(d.getDate()).padStart(2, "0");
-                              return `${y}-${m}-${dd}`;
-                            } catch { return "-"; }
-                          })()}
-                        </div>
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* ✅ v3.39.3: 이용 프로그램 - 관리자 설정 페이지(/settings/programs) 자동 로드 */}
-                  <div className="bg-white rounded-xl p-3 border border-emerald-200">
-                    <div className="text-xs font-bold text-slate-700 mb-2 flex items-center justify-between">
-                      <span>🎯 이용 프로그램 <span className="text-[10px] text-slate-500 font-normal">/settings/catalog에서 관리 · 지상+디바이스+공통 자동 표시</span></span>
-                      <div className="flex items-center gap-1">
-                        <a href="/settings/catalog?tab=programs" target="_blank"
-                          className="px-2 py-1 bg-slate-100 text-slate-700 text-[10px] rounded hover:bg-slate-200 border border-slate-300">
-                          ⚙️ 관리
-                        </a>
-                        <button type="button"
-                          onClick={() => {
-                            // 관리자 페이지에서 새로 등록된 항목 즉시 반영 (지상/디바이스/공통 카테고리 필터)
-                            const filtered = servicePrograms.filter((sp: any) => {
-                              const c = (sp.category || "").toLowerCase();
-                              return c === "ground" || c === "device" || c === "common";
-                            });
-                            const cur = Array.isArray(editing.form_data.programs) ? editing.form_data.programs : [];
-                            const existingKeys = new Set(cur.map((p: any) => p.key));
-                            const additions = filtered
-                              .filter((sp: any) => !existingKeys.has(sp.key))
-                              .map((sp: any) => ({ key: sp.key, label: sp.label, checked: false }));
-                            if (additions.length === 0) {
-                              alert("관리자 페이지의 프로그램이 모두 이미 표시되고 있습니다.");
-                              return;
-                            }
-                            setEditing({ ...editing, form_data: { ...editing.form_data, programs: [...cur, ...additions] } });
-                            alert(`관리자 페이지에서 ${additions.length}건의 신규 프로그램을 불러왔습니다.`);
-                          }}
-                          className="px-2 py-1 bg-teal-500 text-white text-[10px] rounded hover:bg-teal-600">
-                          🔄 관리 페이지 동기화
-                        </button>
-                        <button type="button"
-                          onClick={() => {
-                            const cur = Array.isArray(editing.form_data.programs) ? editing.form_data.programs : [];
-                            const label = prompt("추가할 프로그램명을 입력하세요 (일회성)");
-                            if (!label || !label.trim()) return;
-                            setEditing({ ...editing, form_data: { ...editing.form_data, programs: [...cur, { key: `custom_${Date.now()}`, label: label.trim(), checked: true }] } });
-                          }}
-                          className="px-2 py-1 bg-emerald-500 text-white text-[10px] rounded hover:bg-emerald-600">
-                          + 임시 추가
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      {(Array.isArray(editing.form_data.programs) ? editing.form_data.programs : []).map((prog: any, idx: number) => (
-                        <div key={prog.key || idx} className="flex items-center gap-2">
-                          <input type="checkbox" checked={!!prog.checked}
-                            onChange={e => {
-                              const progs = [...(editing.form_data.programs || [])];
-                              progs[idx] = { ...progs[idx], checked: e.target.checked };
-                              setEditing({ ...editing, form_data: { ...editing.form_data, programs: progs } });
-                            }}
-                            className="w-4 h-4 accent-emerald-600" />
-                          <input type="text" value={prog.label || ""}
-                            onChange={e => {
-                              const progs = [...(editing.form_data.programs || [])];
-                              progs[idx] = { ...progs[idx], label: e.target.value };
-                              setEditing({ ...editing, form_data: { ...editing.form_data, programs: progs } });
-                            }}
-                            className="flex-1 px-2 py-1 border border-slate-200 rounded text-xs" />
-                          <button type="button"
-                            onClick={() => {
-                              const progs = [...(editing.form_data.programs || [])];
-                              progs.splice(idx, 1);
-                              setEditing({ ...editing, form_data: { ...editing.form_data, programs: progs } });
-                            }}
-                            className="text-rose-500 hover:text-rose-700 text-xs px-1.5 py-0.5 rounded hover:bg-rose-50">
-                            ✕
-                          </button>
-                        </div>
-                      ))}
-                      {(!Array.isArray(editing.form_data.programs) || editing.form_data.programs.length === 0) && (
-                        <div className="text-[11px] text-slate-500 py-3 text-center bg-slate-50 rounded">
-                          아직 프로그램이 없습니다.<br/>
-                          <b>🔄 관리 페이지 동기화</b>를 눌러 관리자 페이지의 프로그램을 자동으로 불러오거나, <b>+ 임시 추가</b>로 이번 계약서에만 사용할 항목을 등록할 수 있습니다.
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* 회원 개인정보 */}
-                  <div className="bg-white rounded-xl p-3 border border-emerald-200">
-                    <div className="text-xs font-bold text-slate-700 mb-2">👤 회원 개인정보</div>
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">생년월일</span>
-                        <input type="date" value={editing.form_data.birth || ""}
-                          onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, birth: e.target.value } })}
-                          className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                      </label>
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">연락처</span>
-                        <input type="tel" value={editing.form_data.phone || ""}
-                          onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, phone: e.target.value } })}
-                          className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                      </label>
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">보호자명</span>
-                        <input type="text" value={editing.form_data.guardian_name || editing.form_data.guardian || ""}
-                          onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, guardian_name: e.target.value, guardian: e.target.value } })}
-                          className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                      </label>
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">주소</span>
-                        <input type="text" value={editing.form_data.address || ""}
-                          onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, address: e.target.value } })}
-                          className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* 건강 정보 */}
-                  <div className="bg-white rounded-xl p-3 border border-emerald-200">
-                    <div className="text-xs font-bold text-slate-700 mb-2">🩺 건강 정보 (미입력 시 계약서에 "없음"으로 표시)</div>
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">기저질환</span>
-                        <input type="text" value={editing.form_data.health_note || ""}
-                          onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, health_note: e.target.value } })}
-                          placeholder="없음"
-                          className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                      </label>
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">복용 약물</span>
-                        <input type="text" value={editing.form_data.medications || ""}
-                          onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, medications: e.target.value } })}
-                          placeholder="없음"
-                          className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                      </label>
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">알레르기</span>
-                        <input type="text" value={editing.form_data.allergies || ""}
-                          onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, allergies: e.target.value } })}
-                          placeholder="없음"
-                          className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                      </label>
-                      <label className="text-xs">
-                        <span className="text-slate-600 font-semibold">응급 연락처</span>
-                        <input type="tel" value={editing.form_data.emergency_contact || ""}
-                          onChange={e => setEditing({ ...editing, form_data: { ...editing.form_data, emergency_contact: e.target.value } })}
-                          placeholder="없음"
-                          className="w-full mt-1 px-2 py-1.5 border border-slate-200 rounded-lg text-sm" />
-                      </label>
-                    </div>
-                  </div>
-
-                  <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-800">
-                    💡 <b>안내:</b> 위 정보를 입력하면 계약 본문의 <b>제1조 기본정보</b>, <b>제2조 회원권/프로그램</b>, <b>제5조 건강 상태 고지</b>에 자동으로 반영됩니다.
-                  </div>
-                </div>
-              )}
-
-              {/* ✅ v3.20.17: 뉴 모드 토글 (편집 / 실계약서 미리보기) */}
-              <div className="no-print flex items-center gap-2">
-                <span className="text-xs text-gray-600 font-semibold">📄 계약 본문</span>
-                <div className="ml-auto flex bg-gray-100 rounded-lg p-0.5 text-[11px]">
-                  <button type="button" onClick={() => setEditing({ ...editing, _view: "edit" })}
-                    className={`px-3 py-1 rounded ${(editing._view || "edit") === "edit" ? "bg-white shadow font-bold text-gray-900" : "text-gray-500"}`}>
-                    ✏️ 편집
-                  </button>
-                  <button type="button" onClick={() => setEditing({ ...editing, _view: "preview" })}
-                    className={`px-3 py-1 rounded ${editing._view === "preview" ? "bg-white shadow font-bold text-gray-900" : "text-gray-500"}`}>
-                    👁️ 계약서로 보기
-                  </button>
-                </div>
-              </div>
-
-              {(editing._view || "edit") === "edit" ? (
-                <>
-                  <textarea value={editing.body}
-                    onChange={e => {
-                      setEditing({ ...editing, body: e.target.value });
-                      // auto-resize (프린트 시 본문 잘림 방지)
-                      const el = e.target as HTMLTextAreaElement;
-                      el.style.height = "auto";
-                      el.style.height = Math.max(400, el.scrollHeight) + "px";
-                    }}
-                    rows={20}
-                    ref={(el) => {
-                      if (el && (!el.style.height || el.style.height === "auto")) {
-                        requestAnimationFrame(() => {
-                          el.style.height = "auto";
-                          el.style.height = Math.max(400, el.scrollHeight) + "px";
-                        });
-                      }
-                    }}
-                    className="contract-body w-full mt-1 px-4 py-3 border border-gray-200 rounded-lg bg-white"
-                    placeholder="계약서 본문을 입력하세요..." />
-
-                  {/* ✨ v3.34.0: 본문 최하단 동의 체크박스 (통합 계약서 전용) */}
-                </>
-              ) : (
-                /* ✅ v3.20.18: 실계약서 A4 종이 스타일 + 서명·직인 실시간 반영 */
-                <div className="contract-body mt-1 px-8 py-10 md:px-12 md:py-14 bg-white border border-gray-300 shadow-sm rounded"
-                  style={{ minHeight: "600px" }}>
-                  <div className="text-center mb-6 pb-4 border-b-2 border-gray-800">
-                    <div className="text-lg font-bold">{editing.title || "계약서"}</div>
-                    <div className="text-[10px] text-gray-500 mt-1">위례아쿠수중운동센터 · 계약일 {editing.contract_date}</div>
-                  </div>
-                  {/* v3.20.30: 대상자 + form_data 실시간 100% 치환 */}
-                  <div className="whitespace-pre-wrap">{resolvedBody(editing)}</div>
-
-                  {/* v3.20.31: 서명·직인 - inline-flex 레이아웃으로 (인) 오른쪽에 깔끔정렬 */}
-                  <div className="contract-sign-area grid grid-cols-2 gap-4 mt-6 pt-3 border-t border-gray-200">
-                    <div>
-                      <div className="text-[10px] font-bold text-gray-500 mb-1">
-                        {editing?.subject_kind === "staff" ? "근로자" : "회원(보호자)"}
-                      </div>
-                      <div className="text-[11px] text-gray-800 mb-1">
-                        연락처: {editing?.form_data?.worker_phone || editing?.form_data?.phone || "-"}
-                      </div>
-                      <div style={{ display: "inline-flex", alignItems: "center", gap: 4, lineHeight: 1, whiteSpace: "nowrap" }}>
-                        <span className="text-[13px] font-semibold text-gray-800">{editing?.subject_name || "대상자"}</span>
-                        <span className="text-[11px] text-gray-400">(인/서명)</span>
-                        {editing?.signature && (
-                          <img src={editing.signature} alt="sign"
-                            style={{ display: "inline-block", verticalAlign: "middle", height: 35, maxWidth: 96, objectFit: "contain", mixBlendMode: "multiply", marginLeft: 2 }} />
-                        )}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] font-bold text-gray-500 mb-1">사업주</div>
-                      <div className="text-[11px] text-gray-800 mb-1">
-                        사업체명: <b>위례아쿠수중운동센터</b>
-                      </div>
-                      <div style={{ display: "inline-flex", alignItems: "center", gap: 4, lineHeight: 1, whiteSpace: "nowrap" }}>
-                        <span className="text-[13px] font-semibold text-gray-800">하유정</span>
-                        <span className="text-[11px] text-gray-400">(인)</span>
-                        {editing?.counter_signature?.startsWith("data:image/png;base64,")&&<img alt="센터 서명" src={editing.counter_signature} className="max-h-14"/>}
-                        {editing?.counter_signature === "seal" && (
-                          <span style={{ display: "inline-block", verticalAlign: "middle", marginLeft: 2 }}>
-                            <CenterSeal size={48} />
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* v3.21.2: 계약서 양식별 동의 체크박스 (양식마다 맞춤형) */}
-              {(() => {
-                // 양식별 동의 항목 매핑 – 각 계약서 유형에 맞는 체크박스만 표시
-                const CONTRACT_CONSENTS: Record<string, { key: string; label: string; required: boolean }[]> = {
-                  member_service: [
-                    { key: "agree_contract", label: "본인은 위 계약 내용을 충분히 이해하였으며, <b>제8조(계약 해지·환불·위약금)</b> 조항에 대해 명확히 설명을 듣고 <b>동의합니다</b>.", required: true },
-                    { key: "agree_privacy",  label: "개인정보 및 민감정보 수집·이용에 <b>동의합니다</b>.", required: true },
-                    { key: "agree_safety",   label: "<b>제7조(안전 관리 및 책임 범위)</b> 조항을 이해하고 <b>동의합니다</b>.", required: true },
-                    { key: "agree_photo",    label: "(선택) 교육·활동 기록 목적의 사진·영상 촬영에 <b>동의합니다</b>.", required: false },
-                  ],
-                  privacy: [
-                    { key: "agree_privacy",     label: "개인정보 및 민감정보 <b>수집·이용에 동의</b>합니다.", required: true },
-                    { key: "agree_third_party", label: "(선택) 제3자 정보 제공(공공기관·연구기관)에 동의합니다.", required: false },
-                    { key: "agree_retention",   label: "개인정보 보유 및 이용기간(회원 탈퇴 후 5년)에 동의합니다.", required: true },
-                  ],
-                  safety: [
-                    { key: "agree_risk",      label: "수중활동의 <b>상해 위험을 사전에 고지</b> 받았음을 확인합니다.", required: true },
-                    { key: "agree_emergency", label: "응급 상황 발생 시 센터의 <b>초기 대응 및 응급의료조치</b>에 동의합니다.", required: true },
-                    { key: "agree_health",    label: "본인/자녀의 <b>건강상태(질환·복용약 등)</b>를 사실대로 고지하였음을 확인합니다.", required: true },
-                  ],
-                  aqua_safety: [
-                    { key: "agree_water_risk", label: "수중재활 프로그램의 <b>특성과 위험요소</b>를 이해하고 참여합니다.", required: true },
-                    { key: "agree_first_aid",  label: "응급처치 및 <b>CPR·AED 사용</b>에 대해 사전 동의합니다.", required: true },
-                    { key: "agree_health_disclose", label: "심혈관 질환·경련·감염성 질환 등 <b>수중활동 금기 질환을 고지</b>하였음을 확인합니다.", required: true },
-                  ],
-                  portrait: [
-                    { key: "agree_feedback",  label: "<b>[필수]</b> 세션 피드백·상담용 사진·영상 촬영에 동의합니다.", required: true },
-                    { key: "agree_promotion", label: "(선택) 센터 <b>홍보 및 교육</b>(SNS·블로그·홈페이지) 활용에 동의합니다.", required: false },
-                    { key: "agree_research",  label: "(선택) 대학·연구기관 <b>학술 연구·발표</b> 목적 활용에 동의합니다.", required: false },
-                  ],
-                  research: [
-                    { key: "agree_participate", label: "본 연구 참여 목적과 방법을 이해하고 <b>자발적으로 참여</b>에 동의합니다.", required: true },
-                    { key: "agree_withdraw",    label: "언제든지 <b>참여 철회가 가능</b>함을 안내받았습니다.", required: true },
-                    { key: "agree_data_use",    label: "연구 데이터의 익명 처리 및 <b>학술 목적 활용</b>에 동의합니다.", required: true },
-                  ],
-                  nda: [
-                    { key: "agree_confidential", label: "센터의 <b>기밀정보(회원정보·운영정보)를 외부에 누설하지 않을 것</b>을 서약합니다.", required: true },
-                    { key: "agree_no_competing", label: "재직 중 및 <b>퇴직 후 2년간 동종업무 겸직 금지</b>에 동의합니다.", required: true },
-                    { key: "agree_return",       label: "퇴직 시 회사 자료·기기·회원정보를 <b>즉시 반납</b>할 것을 서약합니다.", required: true },
-                  ],
-                  privacy_staff: [
-                    { key: "agree_member_info", label: "회원 <b>개인정보·치료기록의 비밀유지</b>를 서약합니다.", required: true },
-                    { key: "agree_no_leak",     label: "제3자에게 회원정보를 <b>제공·유출하지 않을 것</b>을 서약합니다.", required: true },
-                  ],
-                  employment: [
-                    { key: "agree_terms",   label: "본 근로계약의 <b>임금·근로시간·업무내용</b>을 이해하고 동의합니다.", required: true },
-                    { key: "agree_privacy", label: "인사·급여 목적의 <b>개인정보 처리</b>에 동의합니다.", required: true },
-                  ],
-                  employment_fixed: [
-                    { key: "agree_terms",     label: "본 <b>기간제 근로계약</b>의 조건을 이해하고 동의합니다.", required: true },
-                    { key: "agree_end_date",  label: "계약 종료일과 <b>재계약 여부는 별도 협의</b>임을 확인합니다.", required: true },
-                  ],
-                  employment_daily: [
-                    { key: "agree_hourly", label: "<b>시급·일급 근로조건</b>을 이해하고 동의합니다.", required: true },
-                  ],
-                  apology: [
-                    { key: "agree_facts",   label: "본 시말서에 기재된 <b>사실관계를 인정</b>합니다.", required: true },
-                    { key: "agree_measure", label: "향후 <b>재발 방지 및 회사 방침 준수</b>를 서약합니다.", required: true },
-                  ],
-                  resignation: [
-                    { key: "agree_voluntary", label: "본 사직서는 <b>본인의 자유의사</b>로 작성되었음을 확인합니다.", required: true },
-                    { key: "agree_handover",  label: "잔여 업무 인수인계 및 <b>자료 반납</b>을 성실히 이행하겠습니다.", required: true },
-                  ],
-                  summary: [
-                    { key: "agree_summary", label: "본 요약서 내용을 이해하였으며, 상세 조항은 <b>본 계약서 원본을 참조</b>합니다.", required: true },
-                  ],
-                  other: [
-                    { key: "agree_general", label: "본 계약(서약) 내용을 충분히 이해하고 <b>동의합니다</b>.", required: true },
-                  ],
-                };
-                const safeChecks=CONTRACT_CHECKS[editing.contract_type];
-                const consents = safeChecks?.map(x=>({...x,required:true})) || CONTRACT_CONSENTS[editing.contract_type] || null;
-                if (!consents || consents.length === 0) return null;
-                const isMember = editing.subject_kind === "member";
-                const toneCls  = isMember
-                  ? "border-emerald-100 bg-emerald-50/40"
-                  : "border-blue-100 bg-blue-50/40";
-                const headerCls = isMember ? "text-emerald-800" : "text-blue-800";
-                return (
-                  <div className={`border-2 ${toneCls} rounded-lg p-3 mt-3 space-y-1.5`}>
-                    <div className={`text-xs font-bold ${headerCls} mb-1`}>
-                      ✅ {typeLabel(editing.contract_type).replace(/^[^ ]+ /, "")} 동의 항목
-                    </div>
-                    {consents.map((c) => (
-                      <label key={c.key} className={`flex items-start gap-2 text-[12px] cursor-pointer ${c.required ? "" : "text-gray-600"}`}>
-                        <input type="checkbox" className="mt-0.5"
-                          checked={!!editing.form_data?.[c.key]}
-                          onChange={e => setEditing({ ...editing, form_data: { ...(editing.form_data || {}), [c.key]: e.target.checked } })} />
-                        <span dangerouslySetInnerHTML={{ __html: (c.required ? "<b class='text-rose-600'>[필수]</b> " : "") + c.label }} />
-                      </label>
-                    ))}
-                  </div>
-                );
-              })()}
-
-              <div className="no-print">
-                <label className="text-xs">
-                  <span className="text-gray-600 font-semibold">비고</span>
-                  <input type="text" value={editing.note || ""}
-                    onChange={e => setEditing({ ...editing, note: e.target.value })}
-                    placeholder="내부 메모 (계약 상대방에게 노출되지 않음)"
-                    className="w-full mt-1 px-2 py-2 border border-gray-200 rounded-lg text-sm" />
-                </label>
-              </div>
-
-              {!editing._viewOnly&&<div className="no-print grid grid-cols-2 gap-3" data-noprint="true">
-                {(['signature','counter_signature'] as const).map(role=><div key={role} className="rounded-xl border p-3"><button type="button" onClick={()=>beginSign(role)} className="rounded-lg border px-3 py-2">{role==='signature'?(editing.subject_kind==='staff'?'근로자·서약자 서명':'회원·법정대리인 서명'):'센터 대표·담당자 서명'}</button>{editing[role]&&<img alt="입력된 서명" src={editing[role]} className="max-h-16"/>}</div>)}
-                {(editing.signature||editing.counter_signature)&&<button type="button" className="text-sm underline" onClick={()=>setEditing({...editing,signature:'',counter_signature:'',_signatureKey:null})}>두 서명 지우고 다시 작성</button>}
-              </div>}
-            </fieldset>
-            {signRole&&createPortal(<SignaturePadModal onClose={()=>setSignRole(null)} onSave={image=>{setEditing((ed:any)=>{const key=documentKey(ed),same=key===ed._signatureKey;return {...ed,signature:same?ed.signature:'',counter_signature:same?ed.counter_signature:'',[signRole]:image,_signatureKey:key,_view:'preview'};});setSignRole(null);}}/>,document.body)}
-            <div className="no-print px-5 py-3 border-t border-gray-100 flex items-center justify-between bg-gray-50 flex-wrap gap-2">
-              <div className="text-[11px] text-gray-500">
-                서명·저장 후 인쇄 또는 PDF로 저장할 수 있습니다.
-              </div>
-              <div className="flex gap-2 flex-wrap">
-                <button onClick={() => setEditing(null)}
-                  className="px-3 py-2 border border-gray-200 rounded-lg text-sm text-gray-600 hover:bg-gray-50">취소</button>
-                {/* ✅ v3.20.18: PDF 저장 (브라우저 프린트 다이얼로그→PDF로 저장)
-                    계약서는 모두 contracts 테이블에 자동 저장되며,
-                    회원/직원 상세 페이지에 자동으로 노출됩니다. */}
-                <button onClick={handlePrint}
-                  className="px-3 py-2 bg-purple-500 hover:bg-purple-600 text-white rounded-lg text-sm flex items-center gap-1">
-                  <Download className="w-4 h-4" /> PDF 저장
-                </button>
-                <button disabled={editing._viewOnly} onClick={save}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-semibold flex items-center gap-1">
-                  <Save className="w-4 h-4" /> 저장
-                </button>
-              </div>
-            </div>
+      {editing && createPortal(<div className="ct-overlay" onKeyDown={e=>{if(e.key==='Escape'&&!isSaving){e.preventDefault();setEditing(null);}}}>
+        <section className="ct-dialog" role="dialog" aria-modal="true" aria-labelledby="ct-title">
+          <header className="ct-header"><div className="ct-row"><h2 id="ct-title" tabIndex={-1}><FileSignature size={20}/>{cleanLabel(typeLabel(editing.contract_type))}</h2><button className="ct-button" aria-label="닫기" disabled={isSaving} onClick={()=>setEditing(null)}><X size={19}/></button></div>
+            {!editing._viewOnly&&<ol className="ct-steps" aria-label="작성 단계"><li aria-current={editing._view!=='preview'?'step':undefined}>1. 정보 입력 <small>센터</small></li><li aria-current={editing._view==='preview'?'step':undefined}>2. 내용 확인 및 서명 <small>서명자</small></li></ol>}
+          </header>
+          <div className="ct-content" key={editing._view==='preview'||editing._viewOnly?'preview':'edit'}>
+            {!editing._viewOnly&&editing._view!=='preview'?<>
+              <section className="ct-card"><h3><Users size={17}/>대상자</h3><div className="ct-grid">
+                <label>계약 유형<select value={editing.contract_type} disabled={!!editing.id} onChange={e=>{const t=ACTIVE_CONTRACT_TYPES.find(x=>x.v===e.target.value);if(t)openNewByType(t.v,t.cat as 'member'|'staff','','');}}>{ACTIVE_CONTRACT_TYPES.map(t=><option key={t.v} value={t.v}>{cleanLabel(t.l)}</option>)}</select></label>
+                <label>이름·연락처 검색<input type="search" value={editing._targetSearch||''} placeholder="이름 또는 연락처" onChange={e=>setEditing({...editing,_targetSearch:e.target.value})}/></label>
+                <label>대상자 선택<select value={editing._picked||editing.subject_id||''} onChange={e=>chooseTarget(e.target.value)}><option value="">직접 입력 또는 검색 후 선택</option>{(editing.subject_kind==='staff'?staffList:members).filter((row:any)=>{const q=String(editing._targetSearch||'').trim().toLowerCase();return row.id===(editing._picked||editing.subject_id)||!q||`${row.name||''} ${row.phone||''}`.toLowerCase().includes(q);}).map((row:any)=><option key={row.id} value={row.id}>{row.name}{row.phone?` (${row.phone})`:''}</option>)}</select></label>
+                <label>대상자 이름<input required value={editing.subject_name||''} onChange={e=>setEditing({...editing,subject_name:e.target.value})}/></label>
+                {field(editing.subject_kind==='staff'?'worker_phone':'phone','연락처','tel')}
+                {editing.contract_type==='staff_privacy'&&field('staff_role','소속·직책')}
+              </div></section>
+              {editing.contract_type==='member_unified'&&<>
+                <section className="ct-card"><h3><FileText size={17}/>회원권 및 이용 기간</h3><label>회원권<select value={editing.form_data?._selected_plan_id||''} onChange={e=>choosePlan(e.target.value)}><option value="">등록 상품 선택 또는 직접 입력</option>{plans.filter((p:any)=>(p.category||'aqua')==='aqua').map(p=><option key={p.id} value={p.id}>{p.name} · {Number(p.total_sessions||0)}회 · {won(p.price)}</option>)}</select></label>
+                  <p className="ct-summary">{editing.form_data?.plan_name||editing.form_data?.plan||'상품 미선택'} · {editing.form_data?.sessions||0}회 · 회당 {won(editing.form_data?.per_session_amount)} · 총 {won(editing.form_data?.total_amount)}</p>
+                  <details open={editing._manualPlan===true||undefined}><summary>상품·요금 수동 수정</summary><div className="ct-grid">{field('plan_name','상품명')}{field('sessions','총 횟수','number')}{field('per_session_amount','회당 단가','number')}{field('total_amount','총 금액','number')}{field('sessions_per_week','주당 수업 횟수','number')}</div></details>
+                  <div className="ct-grid ct-dates"><label>시작일<input type="date" value={editing.start_date||''} onChange={e=>setEditing(withPeriod(editing,e.target.value,editing.form_data?.valid_months||3))}/></label><label>유효기간 (개월)<input type="number" min={1} max={120} value={editing.form_data?.valid_months??3} onChange={e=>setEditing(withPeriod(editing,editing.start_date,e.target.value))}/></label><div><span>만료일 (자동)</span><output>{editing.end_date||'—'}</output></div></div>
+                </section>
+                <section className="ct-card"><h3><UserCheck size={17}/>보호자 및 이용자 정보</h3><div className="ct-grid">{field('guardian','보호자')}{field('guardian_relation','관계')}{field('birth','생년월일','date')}{field('address','주소')}{field('health_note','기저질환')}{field('medications','복용 약')}{field('allergies','알레르기')}{field('emergency_contact','응급 연락처','tel')}{field('emergency_relation','응급연락 관계')}</div></section>
+              </>}
+              {editing.contract_type.startsWith('employment')&&<section className="ct-card"><h3><BriefcaseBusiness size={17}/>근로 조건</h3><div className="ct-grid">
+                <label>근무 시작일<input type="date" value={editing.start_date||''} onChange={e=>setEditing({...editing,start_date:e.target.value,form_data:{...editing.form_data,hire_date:e.target.value}})}/></label>
+                {editing.contract_type==='employment_fixed'&&<label>계약 종료일<input type="date" value={editing.end_date||''} onChange={e=>setEditing({...editing,end_date:e.target.value})}/></label>}
+                {(editing.contract_type==='employment_daily'?[['work_days_hours','근무일·시작 및 종료 시각'],['daily_hours','일 소정근로시간'],['break_time','휴게 시작·종료'],['wage_terms','시급 또는 일급과 금액']]:[['weekday_hours','근무일별 시작·종료 및 휴게'],['saturday_hours','토요일 근무 또는 휴무'],['base_salary','월 기본급(원)'],['meal_allowance','식대(원)']]).concat([['workplace','근무장소'],['duty','업무'],['leave_terms','유급휴일·연차유급휴가'],['pay_day','지급일·임금 계산기간'],['pay_method','지급방법'],['insurance_terms','사회보험 적용'],['employer_name','사업주 상호'],['employer_ceo','대표자']]).map(([k,label])=>field(k,label))}
+              </div></section>}
+              <details className="ct-card"><summary>상세 설정</summary><div className="ct-grid"><label>계약서 제목<input value={editing.title||''} onChange={e=>setEditing({...editing,title:e.target.value,_customTitle:true})}/></label><label>상태<input readOnly value="초안"/></label><label>작성일<input type="date" value={editing.contract_date||''} onChange={e=>setEditing({...editing,contract_date:e.target.value})}/></label><label>내부 메모<input value={editing.note||''} onChange={e=>setEditing({...editing,note:e.target.value})}/></label></div><button type="button" className="ct-button" onClick={()=>void save()}>초안 저장</button></details>
+            </>:<>
+              <article className="ct-paper"><h3>{editing.title||cleanLabel(typeLabel(editing.contract_type))}</h3><dl className="ct-metadata"><div><dt>대상자</dt><dd>{editing.subject_name||'—'}</dd></div><div><dt>작성일</dt><dd>{editing.contract_date||'—'}</dd></div>{editing.contract_type==='member_unified'&&<><div><dt>상품 · 횟수</dt><dd>{editing.form_data?.plan_name||editing.form_data?.plan||'—'} · {editing.form_data?.sessions||0}회</dd></div><div><dt>총 금액</dt><dd>{won(editing.form_data?.total_amount)}</dd></div><div><dt>이용 기간</dt><dd>{editing.start_date||'—'} ~ {editing.end_date||'—'}</dd></div></>}</dl><div className="ct-document">{editing._viewOnly?resolvedBody(editing):applyTemplateVars(editing.body||'',editing)}</div></article>
+              {!editing._viewOnly&&<section className="ct-card ct-checks"><h3><ListChecks size={17}/>필수 확인 및 동의</h3>{(CONTRACT_CHECKS[editing.contract_type]||[]).map(c=><label key={c.key}><input type="checkbox" checked={editing.form_data?.[c.key]===true} onChange={e=>setEditing({...editing,signature:'',counter_signature:'',_signatureKey:null,form_data:{...editing.form_data,[c.key]:e.target.checked}})}/><span>{c.label}</span></label>)}</section>}
+              <section className="ct-card" aria-label="서명"><h3><PenLine size={17}/>당사자 서명</h3><div className="ct-grid ct-signatures">{(['signature','counter_signature'] as const).map(role=><div key={`${editing.contract_type}-${role}`}><h4>{role==='signature'?(editing.subject_kind==='staff'?'근로자·서약자':'회원·법정대리인'):'센터 대표·담당자'}</h4>{editing._viewOnly?(validSignature(editing[role])?<img src={editing[role]} alt="서명"/>:editing[role]==='seal'?<CenterSeal size={65}/>:<p>미서명</p>):<InlineContractPad value={editing[role]} disabled={isSaving||!canSign(editing,false)} onChange={image=>updateSignature(role,image)}/>}</div>)}</div>{!editing._viewOnly&&!canSign(editing,false)&&<p className="ct-note">필수 확인 항목에 동의한 후 서명할 수 있습니다.</p>}</section>
+            </>}
           </div>
-        </div>
-      )}
+          <footer className="ct-footer">
+            {editing._viewOnly?<><button className="ct-button" onClick={()=>setEditing(null)}>닫기</button><div className="ct-actions"><button className="ct-button" onClick={handlePrint}><Download size={16}/>PDF 저장</button><button className="ct-button" onClick={handlePrint}><Printer size={16}/>인쇄</button></div></>:editing._view==='preview'?<><button className="ct-button" disabled={isSaving} onClick={backToEdit}><ChevronLeft size={17}/>수정하기</button><button className="ct-button primary" disabled={isSaving||!editing.signature||!editing.counter_signature||!canSign(editing,false)} onClick={()=>void save()}><Save size={17}/>{isSaving?'저장 중…':'서명 완료 및 저장'}</button></>:<><button className="ct-button" disabled={isSaving} onClick={()=>setEditing(null)}>취소</button><button className="ct-button primary" disabled={isSaving} onClick={()=>nextStep()} >다음: 서명 화면으로 <ArrowRight size={16}/></button></>}
+          </footer>
+        </section>
+      </div>,document.body)}
     </main>
   );
 }
 
-function KPI({ label, val, icon, color }: any) {
-  return (
-    <div className="bg-white rounded-xl border border-emerald-100 p-3 flex items-center gap-3">
-      <div className="text-2xl">{icon}</div>
-      <div>
-        <div className="text-[10px] text-gray-500 font-medium">{label}</div>
-        <div className={`text-xl md:text-2xl font-bold ${color}`}>{val}</div>
-      </div>
-    </div>
-  );
+function validSignature(v:unknown):v is string{return typeof v==='string'&&/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(v);}
+function cleanLabel(value:string){return value.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu,'').trim();}
+function won(v:any){return `${Number(v||0).toLocaleString('ko-KR')}원`;}
+function withPeriod(ed:any,start:string,months:any){
+  const n=Number(months);let end='';
+  if(/^\d{4}-\d{2}-\d{2}$/.test(start||'')&&Number.isInteger(n)&&n>=1&&n<=120){const [y,m,d]=start.split('-').map(Number);const max=new Date(Date.UTC(y,m-1+n+1,0)).getUTCDate();const target=Date.UTC(y,m-1+n,Math.min(d,max));end=new Date(target-86400000).toISOString().slice(0,10);}
+  return {...ed,start_date:start,end_date:end,form_data:{...ed.form_data,period_start:start,period_end:end,valid_months:months}};
 }
+function InlineContractPad({value,disabled,onChange}:{value:string;disabled:boolean;onChange:(image:string)=>void}){
+  const canvas=useRef<HTMLCanvasElement>(null),active=useRef<number|null>(null),drawn=useRef(false);
+  useEffect(()=>{if(!value)canvas.current?.getContext("2d")?.clearRect(0,0,1000,350);},[value]);
+  function point(e:React.PointerEvent<HTMLCanvasElement>){const r=e.currentTarget.getBoundingClientRect();return [(e.clientX-r.left)*e.currentTarget.width/r.width,(e.clientY-r.top)*e.currentTarget.height/r.height] as const;}
+  return <div className="ct-pad"><div className="ct-pad-surface"><canvas ref={canvas} width={1000} height={350} aria-label="서명 입력 영역" onPointerDown={e=>{const c=e.currentTarget.getContext('2d');if(!c||disabled||active.current!==null||e.button!==0)return;e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);active.current=e.pointerId;drawn.current=false;c.strokeStyle='#0f172a';c.lineWidth=4;c.lineCap='round';c.lineJoin='round';c.beginPath();c.moveTo(...point(e));}} onPointerMove={e=>{if(active.current!==e.pointerId)return;const c=e.currentTarget.getContext('2d');if(c){c.lineTo(...point(e));c.stroke();drawn.current=true;}}} onPointerUp={e=>{if(active.current!==e.pointerId)return;active.current=null;if(drawn.current)onChange(e.currentTarget.toDataURL('image/png'));}} onPointerCancel={()=>{active.current=null;canvas.current?.getContext('2d')?.clearRect(0,0,1000,350);}}/></div><button type="button" className="ct-button" disabled={!value||disabled} onClick={()=>{canvas.current?.getContext("2d")?.clearRect(0,0,1000,350);onChange('');}}><RotateCcw size={15}/>다시 그리기</button></div>;
+}
+function KPI({label,val,icon:Icon,highlight=false}:any){return <div className="ct-card ct-kpi"><Icon size={19}/><div><small>{label}</small><strong className={highlight?'ct-accent':undefined}>{val}</strong></div></div>;}
