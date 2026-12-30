@@ -11,6 +11,7 @@ import {
   UserCheck, Users, Calendar, ChevronLeft, Printer, Download, FolderOpen, BriefcaseBusiness, ArrowRight, ListChecks, PenLine, RotateCcw
 } from "lucide-react";
 import { CenterSeal } from "@/components/ContractSignaturePad";
+import {saleSessions,saleRate,isContractSalePlan,contractPrice,memberContractFields,staffContractFields,isContractStaff,contractPlanFamily} from '@/lib/contractInputs3984';
 import {createPortal} from 'react-dom';
 import {AQUA_REFUND,AQUA_PREPAY,AQUA_MAKEUP,AQUA_ATTENDANCE,AQUA_HYGIENE,CONTRACT_CHECKS,CONTRACT_REVISION} from '@/lib/contractPolicy3946';
 // ✅ v3.60.0: 템플릿 공용 모듈 분리
@@ -43,6 +44,7 @@ function ContractsPage() {
   const [contracts, setContracts] = useState<any[]>([]);
   const [members, setMembers] = useState<any[]>([]);
   const [staffList, setStaffList] = useState<any[]>([]);
+  const [staffError,setStaffError]=useState(false);const loadEpoch=useRef(0);
   // ✅ v3.39.0: 등록된 회원권 목록 로드 (가변 선택용)
   const [plans, setPlans] = useState<any[]>([]);
   // ✅ v3.61.0: 전자서명 링크 대상 선택 (자동입력)
@@ -165,11 +167,11 @@ function ContractsPage() {
     };
     // ✨ v3.33.0: 통합 회원이용계약서 4페이지 - 기본값
     if (contractType === "member_unified") return {
-      plan: "STANDARD", // ✨ STANDARD | ADVANCED | PREMIUM
-      per_session_amount: 130000, // 회당 기본 (STANDARD)
+      plan: "", // ✨ STANDARD | ADVANCED | PREMIUM
+      per_session_amount: 0, // 회당 기본 (STANDARD)
       sessions_per_week: 1, // 주 1회 고정
-      sessions: 4, // 월 총 회수
-      total_amount: 520000,
+      sessions: 0, // 월 총 회수
+      total_amount: 0,
       period_start: todayStr(),
       period_end: "",
       guardian: "", guardian_relation: "", phone: "", birth: "", address: "",
@@ -251,7 +253,12 @@ function ContractsPage() {
       guardian_name: fd.guardian_name || fd.guardian || subjName,
       guardian_relation: fd.guardian_relation || fd.relation || "",
       plan: fd.plan_name || fd.plan || "", sessions: fd.sessions || "", sessions_per_week: fd.sessions_per_week || "",
-      period_start: editingObj?.start_date || "", period_end: editingObj?.end_date || "",
+      period_start: editingObj?.start_date || "", period_end: fd._open_ended ? "종결 시까지" : editingObj?.end_date || fd.period_end || "",
+      check_standard:contractPlanFamily(String(fd.plan_name||fd.plan||''))==='STANDARD'?'☑':'□',
+      check_advanced:contractPlanFamily(String(fd.plan_name||fd.plan||''))==='ADVANCED'?'☑':'□',
+      check_premium:contractPlanFamily(String(fd.plan_name||fd.plan||''))==='PREMIUM'?'☑':'□',
+      other_plan_line:(fd.plan_name||fd.plan)&&contractPlanFamily(String(fd.plan_name||fd.plan))==='OTHER'?'☑ 기타 요금제\n':'',
+      special_notes:fd.special_notes||'미기재',
       relation: fd.relation || fd.guardian_relation || "",
       child_name: fd.child_name || "",
       child_birth: fd.child_birth || "",
@@ -262,16 +269,16 @@ function ContractsPage() {
       duration_years: fd.duration_years || "",
       penalty: fd.penalty || "",
       // ✅ v3.39.0: 건강상태 변수 fallback ('없음' 자동 처리 - 코드명 노출 방지)
-      health_note: fd.health_note && String(fd.health_note).trim() ? fd.health_note : "없음",
+      health_note: fd.health_note && String(fd.health_note).trim() ? fd.health_note : "미기재",
       medications: fd.medications && String(fd.medications).trim() ? fd.medications : "없음",
       allergies: fd.allergies && String(fd.allergies).trim() ? fd.allergies : "없음",
-      emergency_contact: fd.emergency_contact && String(fd.emergency_contact).trim() ? fd.emergency_contact : "없음",
+      emergency_contact: fd.emergency_contact && String(fd.emergency_contact).trim() ? fd.emergency_contact : "미기재",
       emergency_relation: fd.emergency_relation && String(fd.emergency_relation).trim() ? fd.emergency_relation : "-",
       // ✅ v3.39.0: 회원권 가변 변수 (드롭다운 선택 결과 자동 바인딩)
       plan_name: fd.plan_name || fd.plan || "",
       total_sessions: fd.sessions ? String(fd.sessions) : (fd.total_sessions ? String(fd.total_sessions) : ""),
       total_amount: fd.total_amount ? Number(fd.total_amount).toLocaleString() : "0",
-      per_session_amount: fd.per_session_amount ? Number(fd.per_session_amount).toLocaleString() : "0",
+      per_session_amount: fd.per_session_amount ? Number(fd.per_session_amount).toLocaleString('ko-KR',{maximumFractionDigits:2}) : "0",
       valid_months: fd.valid_months ? String(fd.valid_months) : "3",
       // ✅ v3.39.2: 지상재활 계약서 자동 계산 변수
       // 만료일: 계약일 + 유효기간(개월) - 1일 자동 계산 (period_end 직접 입력 시 우선)
@@ -330,6 +337,7 @@ function ContractsPage() {
     // 기본 form_data에 URL에서 전달받은 리드 데이터 병합
     const baseForm: any = defaultFormDataFor(contractType, subCat);
     baseForm.template_revision=CONTRACT_REVISION;
+    if(contractType==='member_unified')baseForm._open_ended=true;
     if(contractType.startsWith("employment")){baseForm.base_salary="";baseForm.weekday_hours="";baseForm.saturday_hours="";baseForm.pay_day="";}
     if (extra) {
       if (extra.phone) baseForm.phone = baseForm.phone || extra.phone;
@@ -359,16 +367,17 @@ function ContractsPage() {
       // v3.20.36: 리드 원본 ID 보존 (추후 leads_inbox에 promoted_member_id 연결)
       _lead_id: extra?.lead_id || null,
     };
-    setEditing(contractType==='member_unified'?withPeriod(draft,draft.start_date,3):draft);
+    setEditing(draft);
   }
   useBranchWatch(() => {setEditing(null);void loadAll();});
 
   async function loadAll() {
-    setLoading(true);setLoadError('');
+    const epoch=++loadEpoch.current;setLoading(true);setLoadError('');setStaffError(false);setStaffList([]);setMembers([]);setPlans([]);
     const {data:{session}}=await supabase.auth.getSession();
     const branchId = getActiveBranchId();
     if(!session||!branchId||branchId==='ALL'){setContracts([]);setMembers([]);setStaffList([]);setLoadError('직원 로그인 후 계약서를 관리할 센터를 선택해주세요.');setLoading(false);return;}
     const result=await supabase.from('contracts').select('*').eq('branch_id',branchId).order('contract_date',{ascending:false});
+    if(epoch!==loadEpoch.current||branchId!==getActiveBranchId())return;
     if(result.error)setLoadError('계약서 이력을 조회하지 못했습니다. 센터 권한과 계약서 저장 설정을 확인해주세요.');
     setContracts(result.data||[]);
 
@@ -377,12 +386,13 @@ function ContractsPage() {
     // ✅ v3.39.0: membership_plans 병렬 로드 (계약서 회원권 드롭다운)
     // ✅ v3.39.3: service_programs 병렬 로드 (관리자 설정 페이지 자동 반영)
     const [mRes, lRes, planRes, progRes] = await Promise.all([
-      supabase.from("members").select("id, name, member_type, phone, guardian_name, birth, status, extra").eq("branch_id",branchId).is("deleted_at", null).order("name"),
+      supabase.from("members").select("*").eq("branch_id",branchId).is("deleted_at", null).order("name"),
       supabase.from("leads_inbox").select("id, consult_form, status, promoted_member_id, created_at").eq("branch_id",branchId).is("promoted_member_id", null).order("created_at", { ascending: false }).limit(200),
       supabase.from("membership_plans").select("*").eq("is_active", true).order("sort_order", { ascending: true }),
       supabase.from("service_programs").select("*").eq("is_active", true).order("sort_order", { ascending: true }),
     ]);
-    setPlans(planRes.data || []);
+    if(epoch!==loadEpoch.current||branchId!==getActiveBranchId())return;
+    setPlans((planRes.data||[]).filter(isContractSalePlan));
     // service_programs 실패 시(테이블 미생성) localStorage fallback
     if (progRes.error || !Array.isArray(progRes.data) || progRes.data.length === 0) {
       try {
@@ -399,6 +409,7 @@ function ContractsPage() {
     }
     console.log(`[v3.39.3] membership_plans: ${(planRes.data || []).length}건 · service_programs: ${(progRes.data || []).length}건`);
     const memberList = (mRes.data || []).map((m: any) => ({
+      ...m,
       id: m.id,
       source_type: "member",
       name: m.name,
@@ -441,15 +452,11 @@ function ContractsPage() {
     });
     setMembers(merged);
     // v3.20.36: 재직자 필터링 – status='resigned' 및 is_active=false 제외
-    const sRes = await supabase.from("staff").select("*").eq("branch_id",branchId).order("name");
-    const activeStaff = (sRes.data || []).filter((s: any) => {
-      const st = String(s?.status || "").toLowerCase();
-      if (st === "resigned" || st === "retired" || st === "inactive") return false;
-      if (s?.is_active === false) return false;
-      if (s?.is_resigned === true) return false;
-      return true;
-    });
-    setStaffList(activeStaff);
+    let sRes:any = await supabase.from("staff").select("id,name,phone,birth,address,position,role,hire_date,status,is_active,is_resigned,deleted_at").eq("branch_id",branchId).order("name");
+    if(["42703","PGRST204"].includes(sRes.error?.code))sRes=await supabase.from("staff").select("id,name,phone,birth,address,position,role,hire_date,is_resigned,is_active").eq("branch_id",branchId).order("name");
+    if(epoch!==loadEpoch.current||branchId!==getActiveBranchId())return;
+    setStaffError(Boolean(sRes.error));
+    setStaffList((sRes.data||[]).filter((row:any)=>isContractStaff(row,todayStr())).map((row:any)=>({...row,phone:staffContractFields(row).worker_phone})));
 
     setLoading(false);
   }
@@ -492,7 +499,7 @@ function ContractsPage() {
     if(!ed.body?.trim()||/\{\{[^}]+\}\}/.test(applyTemplateVars(ed.body,ed)))missing.push('본문의 미입력 항목');
     if(ed.contract_type==='staff_privacy'&&!fd.staff_role?.trim())missing.push('소속·직책');
     if(ed.contract_type==='member_unified'){
-      if(!(fd.plan_name||fd.plan)||!(Number(fd.sessions)>0)||!(Number(fd.total_amount)>0)||!ed.start_date||!ed.end_date||ed.end_date<ed.start_date)missing.push('프로그램·기간·회차·총액');
+      if(!(fd.plan_name||fd.plan)||!(Number(fd.sessions)>0)||!(Number(fd.total_amount)>0)||!ed.start_date||(!fd._open_ended&&(!ed.end_date||ed.end_date<ed.start_date))||!Number.isInteger(Number(fd.sessions))||!(Number(fd.per_session_amount)>0)||!Number.isInteger(Number(fd.sessions_per_week))||!(Number(fd.sessions_per_week)>0)||contractPrice(fd.per_session_amount,fd.sessions)!==Number(fd.total_amount))missing.push('상품·시작일·총 횟수·주당 횟수·단가와 총액');
     }
     if(ed.contract_type==='employment_fixed'&&(!ed.end_date||ed.end_date<ed.start_date))missing.push('기간제 종료일');
     if(ed.contract_type.startsWith('employment')){
@@ -505,22 +512,23 @@ function ContractsPage() {
   }
   function documentKey(ed:any){return JSON.stringify([ed.contract_type,ed.title,ed.subject_kind,ed.subject_id,ed.subject_name,ed.contract_date,ed.start_date,ed.end_date,ed.body,ed.form_data,ed.auto_renew,ed.renew_period_months]);}
   function field(k:string,label:string,type='text'){
-    return <label key={k}>{label}<input type={type} min={type==='number'?1:undefined} value={editing.form_data?.[k]??''} onChange={e=>{const value=type==='number'?(e.target.value===''?'':Number(e.target.value)):e.target.value;const fd={...editing.form_data,[k]:value};if(k==='plan_name')fd.plan=value;if(k==='sessions'||k==='per_session_amount')fd.total_amount=Number(fd.sessions||0)*Number(fd.per_session_amount||0);setEditing({...editing,form_data:fd});}}/></label>;
+    return <label key={k}>{label}<input type={type} min={type==='number'?1:undefined} step={k==='per_session_amount'?'any':undefined} value={editing.form_data?.[k]??''} onChange={e=>{const value=type==='number'?(e.target.value===''?'':Number(e.target.value)):e.target.value;const fd={...editing.form_data,[k]:value};if(k==='plan_name')fd.plan=value;if(k==='sessions'||k==='per_session_amount')fd.total_amount=contractPrice(fd.per_session_amount,fd.sessions);setEditing({...editing,form_data:fd});}}/></label>;
   }
   function chooseTarget(id:string){
     const found=(editing.subject_kind==='staff'?staffList:members).find((row:any)=>row.id===id);
     const staff=editing.subject_kind==='staff';
-    const fd={...editing.form_data,...(staff?{worker_phone:found?.phone||'',staff_name:found?.name||'',staff_role:found?.role||'',hire_date:found?.hire_date||editing.start_date}:{member_name:found?.name||'',phone:found?.phone||'',birth:found?.birth||'',birth_date:found?.birth||'',guardian:found?.guardian_name||'',guardian_name:found?.guardian_name||'',guardian_relation:found?.guardian_relation||'',address:found?.address||'',member_type:found?.member_type||''})};
+    const fd={...editing.form_data,...(staff?staffContractFields(found):memberContractFields(found))};
     const next={...editing,_picked:id,subject_id:found?.source_type==='lead'?'':found?.id||'',_lead_id:found?.source_type==='lead'?found.lead_id:null,subject_name:found?.name||'',form_data:fd,signature:'',counter_signature:'',_signatureKey:null};
-    if(staff&&found?.hire_date&&editing.contract_type.startsWith('employment'))next.start_date=String(found.hire_date).slice(0,10);
+    if(staff&&fd.hire_date&&editing.contract_type.startsWith('employment'))next.start_date=fd.hire_date;
     if(found&&['summary','staff_privacy'].includes(next.contract_type)&&canSign(next,false,false))nextStep(next);
     else setEditing(next);
   }
   function choosePlan(id:string){
     const p=plans.find(x=>x.id===id);if(!p){setEditing({...editing,_manualPlan:true,form_data:{...editing.form_data,_selected_plan_id:''}});return;}
-    const sessions=Number(p.total_sessions||0),total=Number(p.price||0),months=Number(p.valid_months||p.validity_months)||(sessions<=5?2:sessions<=10?3:sessions<=20?6:12);
-    setEditing(withPeriod({...editing,_manualPlan:false,form_data:{...editing.form_data,_selected_plan_id:p.id,plan:p.name,plan_name:p.name,sessions,total_amount:total,per_session_amount:sessions>0?Math.round(total/sessions):0,sessions_per_week:p.sessions_per_week||(p.name?.includes('주2')?2:1)}},editing.start_date,months));
+    const sessions=saleSessions(p),rate=saleRate(p),weekly=Number(p.sessions_per_week||p.weekly_sessions)||Number(String(p.name).match(/주\s*(\d+)\s*회?/)?.[1])||1;
+    setEditing({...editing,_manualPlan:false,_weeklyCustom:false,form_data:{...editing.form_data,_selected_plan_id:p.id,plan:p.name,plan_name:p.name,sessions,total_amount:contractPrice(rate,sessions),per_session_amount:rate,sessions_per_week:weekly}});
   }
+
   function nextStep(ed=editing){
     if(!canSign(ed,true,false))return;
     setEditing({...ed,title:ed._customTitle&&ed.title?.trim()?ed.title:cleanLabel(buildContractTitle(ed.contract_type,ed.subject_name,ed.contract_date)),signature:'',counter_signature:'',_signatureKey:null,_view:'preview'});
@@ -617,14 +625,17 @@ function ContractsPage() {
     const sig=(v:any)=>typeof v==='string'&&/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(v)?'<img alt="서명" src="'+v+'">':v==='seal'?'<img alt="기존 센터 직인" src="'+location.origin+'/center_seal.png">':'<span>미서명</span>';
     const signed=ed.status==='signed'||(ed.signature&&ed.counter_signature&&ed._signatureKey===documentKey(ed));
     const signer=ed.form_data?.guardian||ed.form_data?.guardian_name||ed.subject_name;
-    return `<!doctype html><html lang="ko"><meta charset="utf-8"><title>${esc(ed.title)}</title><style>@page{size:A4;margin:15mm}body{color:#172334;font:11pt/1.65 system-ui,sans-serif;margin:0}header{border-bottom:2px solid #0e4a51;padding-bottom:8pt;margin-bottom:14pt}h1{font-size:20pt;margin:0}article{white-space:pre-wrap;overflow-wrap:anywhere;word-break:keep-all}section{display:flex;gap:12pt;margin-top:18pt;break-inside:avoid}section div{width:50%;border:1px solid #bec8cc;padding:10pt}img{display:block;max-width:100%;height:48pt;object-fit:contain}</style><body><header><h1>${esc(ed.title||typeLabel(ed.contract_type))}</h1><span>${esc(ed.subject_name)} · ${esc(ed.contract_date)} · ${signed?'서명 문서':'미서명 초안'}</span></header><article>${esc(resolvedBody(ed))}</article><section><div>${ed.subject_kind==='staff'?'직원':'회원·법정대리인'}: ${esc(signer)}${sig(ed.signature)}</div><div>센터: ${esc(ed.form_data?.employer_name||'위례아쿠수중운동센터')}${sig(ed.counter_signature)}</div></section></body></html>`;
+    const body=resolvedBody(ed);
+    const pageParts=ed.contract_type==='member_unified'?body.split(/(?:^|\n)═+\n(?=【PAGE [2-4]】)/).map((x:string)=>x.trim()).filter(Boolean):[body];
+    const printBody=pageParts.map((x:string,i:number)=>`<article class="${i?'next-page':''}">${esc(x.replace(/^═+$/gm,'').trim())}</article>`).join('');
+    return `<!doctype html><html lang="ko"><meta charset="utf-8"><title>${esc(ed.title)}</title><style>@page{size:A4;margin:15mm}body{color:#172334;font:11pt/1.65 system-ui,sans-serif;margin:0}header{border-bottom:2px solid #0e4a51;padding-bottom:8pt;margin-bottom:14pt}h1{font-size:20pt;margin:0}article.next-page{break-before:page}article{white-space:pre-wrap;overflow-wrap:anywhere;word-break:keep-all}section{display:flex;gap:12pt;margin-top:18pt;break-inside:avoid}section div{width:50%;border:1px solid #bec8cc;padding:10pt}img{display:block;max-width:100%;height:48pt;object-fit:contain}</style><body><header><h1>${esc(ed.title||typeLabel(ed.contract_type))}</h1><span>${esc(ed.subject_name)} · ${esc(ed.contract_date)} · ${signed?'서명 문서':'미서명 초안'}</span></header>${printBody}<section><div>${ed.subject_kind==='staff'?'직원':'회원·법정대리인'}: ${esc(signer)}${sig(ed.signature)}</div><div>센터: ${esc(ed.form_data?.employer_name||'위례아쿠수중운동센터')}${sig(ed.counter_signature)}</div></section></body></html>`;
   }
 
   return (
     <main className="ct-page max-w-7xl mx-auto px-3 md:px-6 py-6 md:py-10">
       <style>{`
 .ct-page,.ct-overlay{color:#334155;font-variant-numeric:tabular-nums}.ct-page{background:#f8fafc}.ct-page svg,.ct-dialog svg{stroke-width:1.75;flex-shrink:0}.ct-card,.ct-paper{min-width:0;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:16px;box-shadow:0 1px 2px rgba(15,23,42,.04)}.ct-group{margin-bottom:12px}.ct-group.member{background:#f0f9ff;border-color:#bae6fd}.ct-group h2,.ct-card h3,.ct-dialog h2{display:flex;align-items:center;gap:7px;font-weight:750;color:#0f172a}.ct-group h2{margin-bottom:10px}.ct-group-grid,.ct-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.ct-group-grid .ct-button{text-align:left;justify-content:flex-start;white-space:normal}.ct-group-grid .ct-button span{flex:1}.ct-kpi{display:flex;align-items:center;gap:10px;color:#64748b}.ct-kpi strong{display:block;font-size:24px;font-weight:750;color:#0f172a}.ct-kpi .ct-accent{color:#0284c7}.ct-button{display:inline-flex;justify-content:center;align-items:center;gap:6px;min-height:42px;padding:7px 12px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-weight:650;font-size:14px}.ct-button:not(:disabled):hover{background:#f0f9ff;color:#0369a1}.ct-button.primary{background:#0284c7;border-color:#0284c7;color:white}.ct-button.primary:not(:disabled):hover{background:#0369a1;color:white}.ct-button:disabled{opacity:.45;cursor:not-allowed}
-.ct-overlay{position:fixed;inset:0;z-index:160;display:grid;place-items:center;background:#0f172a66;padding:18px}.ct-dialog{width:min(100%,880px);height:min(920px,94vh);height:min(920px,94dvh);display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:#f8fafc;border-radius:14px;overflow:hidden}.ct-header,.ct-footer{background:#fff;padding:10px 16px}.ct-header{border-bottom:1px solid #e2e8f0;padding-top:max(10px,env(safe-area-inset-top))}.ct-footer{border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;gap:8px;padding-bottom:max(10px,env(safe-area-inset-bottom))}.ct-row,.ct-actions{display:flex;align-items:center;gap:8px}.ct-row{justify-content:space-between}.ct-row h2 svg{color:#0284c7}.ct-steps{display:grid;grid-template-columns:1fr 1fr;margin-top:8px;gap:7px;font-size:13px}.ct-steps li{padding:6px 8px;border:1px solid #e2e8f0;border-radius:10px;color:#64748b}.ct-steps li[aria-current=step]{background:#f0f9ff;border-color:#0284c7;color:#0369a1;font-weight:700}.ct-steps small{font-size:10px;color:#64748b}.ct-content{overflow-y:auto;overscroll-behavior:contain;min-height:0;padding:14px;display:grid;align-content:start;gap:12px}.ct-content h3{margin-bottom:9px}.ct-grid label,.ct-card>label,.ct-dates span{display:block;font-size:13px;font-weight:650}.ct-content input:not([type=checkbox]),.ct-content select,.ct-dates output{width:100%;display:block;min-height:44px;margin-top:4px;border:1px solid #e2e8f0;border-radius:10px;background:#fff;padding:8px;font-size:16px;font-weight:400;min-width:0;color:#0f172a}.ct-dates{margin-top:10px;grid-template-columns:repeat(3,minmax(0,1fr))}.ct-dates output,.ct-summary{background:#f0f9ff;color:#0369a1}.ct-summary{padding:8px;border-radius:10px;margin-top:8px;font-size:13px}.ct-dialog details summary{cursor:pointer;font-size:13px;font-weight:650;padding:6px 0}.ct-dialog details .ct-button{margin-top:8px}.ct-paper{padding:clamp(15px,4vw,32px)}.ct-paper>h3{color:#0f172a;font-size:19px;font-weight:750}.ct-metadata{display:flex;flex-wrap:wrap;gap:10px 18px;border-bottom:1px solid #e2e8f0;padding:0 0 12px;margin-bottom:14px}.ct-metadata dt{color:#64748b;font-size:12px}.ct-metadata dd{font-size:14px;color:#0f172a;font-weight:650}.ct-document{font-size:14px;line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere}.ct-checks label{display:flex;align-items:center;gap:9px;min-height:40px;border-top:1px solid #f1f5f9;font-weight:500}.ct-checks input{width:19px;height:19px;accent-color:#0284c7;flex-shrink:0}.ct-signatures h4{margin-bottom:5px;font-size:13px;font-weight:700}.ct-pad-surface{height:clamp(145px,23vh,225px);border-radius:10px;border:2px dashed #cbd5e1;background:#fff;overflow:hidden}.ct-pad-surface canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}.ct-pad-surface img,.ct-signatures>div>img{width:100%;height:100%;max-height:220px;object-fit:contain}.ct-pad .ct-button{margin-top:6px}.ct-note{font-size:12px;color:#64748b;margin-top:8px}
+.ct-overlay{position:fixed;inset:0;z-index:160;display:grid;place-items:center;background:#0f172a66;padding:18px}.ct-dialog{width:min(100%,880px);height:min(920px,94vh);height:min(920px,94dvh);display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:#f8fafc;border-radius:14px;overflow:hidden}.ct-header,.ct-footer{background:#fff;padding:10px 16px}.ct-header{border-bottom:1px solid #e2e8f0;padding-top:max(10px,env(safe-area-inset-top))}.ct-footer{border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;gap:8px;padding-bottom:max(10px,env(safe-area-inset-bottom))}.ct-row,.ct-actions{display:flex;align-items:center;gap:8px}.ct-row{justify-content:space-between}.ct-row h2 svg{color:#0284c7}.ct-steps{display:grid;grid-template-columns:1fr 1fr;margin-top:8px;gap:7px;font-size:13px}.ct-steps li{padding:6px 8px;border:1px solid #e2e8f0;border-radius:10px;color:#64748b}.ct-steps li[aria-current=step]{background:#f0f9ff;border-color:#0284c7;color:#0369a1;font-weight:700}.ct-steps small{font-size:10px;color:#64748b}.ct-content{overflow-y:auto;overscroll-behavior:contain;min-height:0;padding:22px 14px 14px;display:grid;align-content:start;gap:12px}.ct-content h3{margin-bottom:9px}.ct-grid label,.ct-card>label,.ct-dates span{display:block;font-size:13px;font-weight:650}.ct-content input:not([type=checkbox]),.ct-content select,.ct-dates output{width:100%;display:block;min-height:44px;margin-top:4px;border:1px solid #e2e8f0;border-radius:10px;background:#fff;padding:8px;font-size:16px;font-weight:400;min-width:0;color:#0f172a}.ct-dates{margin-top:10px;grid-template-columns:repeat(3,minmax(0,1fr))}.ct-dates output,.ct-summary{background:#f0f9ff;color:#0369a1}.ct-summary{padding:8px;border-radius:10px;margin-top:8px;font-size:13px}.ct-dialog details summary{cursor:pointer;font-size:13px;font-weight:650;padding:6px 0}.ct-dialog details .ct-button{margin-top:8px}.ct-paper{padding:clamp(15px,4vw,32px)}.ct-paper>h3{color:#0f172a;font-size:19px;font-weight:750}.ct-metadata{display:flex;flex-wrap:wrap;gap:10px 18px;border-bottom:1px solid #e2e8f0;padding:0 0 12px;margin-bottom:14px}.ct-metadata dt{color:#64748b;font-size:12px}.ct-metadata dd{font-size:14px;color:#0f172a;font-weight:650}.ct-document{font-size:14px;line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere}.ct-checks label{display:flex;align-items:center;gap:9px;min-height:40px;border-top:1px solid #f1f5f9;font-weight:500}.ct-checks input{width:19px;height:19px;accent-color:#0284c7;flex-shrink:0}.ct-signatures h4{margin-bottom:5px;font-size:13px;font-weight:700}.ct-pad-surface{height:clamp(145px,23vh,225px);border-radius:10px;border:2px dashed #cbd5e1;background:#fff;overflow:hidden}.ct-pad-surface canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}.ct-pad-surface img,.ct-signatures>div>img{width:100%;height:100%;max-height:220px;object-fit:contain}.ct-pad .ct-button{margin-top:6px}.ct-note{font-size:12px;color:#64748b;margin-top:8px}
 @media(max-width:1024px){.ct-overlay{padding:0}.ct-dialog{width:100%;height:100vh;height:100dvh;border-radius:0}.ct-signatures{grid-template-columns:1fr}}@media(max-width:525px){.ct-grid,.ct-dates{grid-template-columns:1fr}.ct-group.member .ct-group-grid{grid-template-columns:1fr}.ct-group-grid .ct-button{font-size:12px;padding:6px}.ct-steps small{display:none}.ct-button{padding-inline:8px}}
 `}</style>
       <style jsx global>{`
@@ -893,7 +904,7 @@ function ContractsPage() {
                         if (!safe.form_data.sessions && safe.form_data.total_sessions) safe.form_data.sessions = safe.form_data.total_sessions;
                         // 회당 단가 역산
                         if (!safe.form_data.per_session_amount && safe.form_data.total_amount && safe.form_data.sessions) {
-                          safe.form_data.per_session_amount = Math.round(Number(safe.form_data.total_amount) / Math.max(1, Number(safe.form_data.sessions)));
+                          safe.form_data.per_session_amount = Number(safe.form_data.total_amount) / Math.max(1, Number(safe.form_data.sessions));
                         }
                         // 총 금액 역산
                         if (!safe.form_data.total_amount && safe.form_data.per_session_amount && safe.form_data.sessions) {
@@ -907,7 +918,7 @@ function ContractsPage() {
                           safe.form_data.valid_months = sess <= 5 ? 2 : sess <= 10 ? 3 : sess <= 20 ? 6 : 3;
                         }
                         // period_end 자동 계산 (누락 시)
-                        if (!safe.form_data.period_end && safe.form_data.period_start && safe.form_data.valid_months) {
+                        if (!safe.form_data._open_ended && !safe.form_data.period_end && safe.form_data.period_start && safe.form_data.valid_months) {
                           try {
                             const d = new Date(safe.form_data.period_start);
                             d.setMonth(d.getMonth() + Number(safe.form_data.valid_months));
@@ -951,18 +962,19 @@ function ContractsPage() {
               <section className="ct-card"><h3><Users size={17}/>대상자</h3><div className="ct-grid">
                 <label>계약 유형<select value={editing.contract_type} disabled={!!editing.id} onChange={e=>{const t=ACTIVE_CONTRACT_TYPES.find(x=>x.v===e.target.value);if(t)openNewByType(t.v,t.cat as 'member'|'staff','','');}}>{ACTIVE_CONTRACT_TYPES.map(t=><option key={t.v} value={t.v}>{cleanLabel(t.l)}</option>)}</select></label>
                 <label>이름·연락처 검색<input type="search" value={editing._targetSearch||''} placeholder="이름 또는 연락처" onChange={e=>setEditing({...editing,_targetSearch:e.target.value})}/></label>
-                <label>대상자 선택<select value={editing._picked||editing.subject_id||''} onChange={e=>chooseTarget(e.target.value)}><option value="">직접 입력 또는 검색 후 선택</option>{(editing.subject_kind==='staff'?staffList:members).filter((row:any)=>{const q=String(editing._targetSearch||'').trim().toLowerCase();return row.id===(editing._picked||editing.subject_id)||!q||`${row.name||''} ${row.phone||''}`.toLowerCase().includes(q);}).map((row:any)=><option key={row.id} value={row.id}>{row.name}{row.phone?` (${row.phone})`:''}</option>)}</select></label>
+                <label>대상자 선택<select value={editing._picked||editing.subject_id||''} onChange={e=>chooseTarget(e.target.value)}><option value="">검색 후 선택</option>{(editing.subject_kind==='staff'?staffList:members).filter((row:any)=>{const q=String(editing._targetSearch||'').trim().toLowerCase();return row.id===(editing._picked||editing.subject_id)||!q||`${row.name||''} ${row.phone||''}`.toLowerCase().includes(q);}).map((row:any)=><option key={row.id} value={row.id}>{row.name}{row.phone?` (${row.phone})`:''}</option>)}<option value="__manual">직접 입력</option></select></label>
                 <label>대상자 이름<input required value={editing.subject_name||''} onChange={e=>setEditing({...editing,subject_name:e.target.value})}/></label>
                 {field(editing.subject_kind==='staff'?'worker_phone':'phone','연락처','tel')}
-                {editing.contract_type==='staff_privacy'&&field('staff_role','소속·직책')}
+                {editing.subject_kind==='staff'&&<>{staffError&&<p role="alert">직원·강사 목록을 불러오지 못했습니다. 지점과 조회 권한을 확인하거나 직접 입력해 주세요.</p>}{field('staff_role','직급·직책')}{field('birth_date','생년월일','date')}{field('address','주소')}{!editing.contract_type.startsWith('employment')&&field('hire_date','입사일','date')}</>}
               </div></section>
               {editing.contract_type==='member_unified'&&<>
-                <section className="ct-card"><h3><FileText size={17}/>회원권 및 이용 기간</h3><label>회원권<select value={editing.form_data?._selected_plan_id||''} onChange={e=>choosePlan(e.target.value)}><option value="">등록 상품 선택 또는 직접 입력</option>{plans.filter((p:any)=>(p.category||'aqua')==='aqua').map(p=><option key={p.id} value={p.id}>{p.name} · {Number(p.total_sessions||0)}회 · {won(p.price)}</option>)}</select></label>
+                <section className="ct-card"><h3><FileText size={17}/>회원권 및 이용 기간</h3><label>회원권<select value={editing.form_data?._selected_plan_id||(editing._manualPlan?'__manual':'')} onChange={e=>choosePlan(e.target.value)}><option value="">판매 중인 상품 선택</option>{plans.map(p=><option key={p.id} value={p.id}>{p.name} · {saleSessions(p)}회 · {won(p.price)}</option>)}<option value="__manual">직접 입력</option></select></label>
                   <p className="ct-summary">{editing.form_data?.plan_name||editing.form_data?.plan||'상품 미선택'} · {editing.form_data?.sessions||0}회 · 회당 {won(editing.form_data?.per_session_amount)} · 총 {won(editing.form_data?.total_amount)}</p>
-                  <details open={editing._manualPlan===true||undefined}><summary>상품·요금 수동 수정</summary><div className="ct-grid">{field('plan_name','상품명')}{field('sessions','총 횟수','number')}{field('per_session_amount','회당 단가','number')}{field('total_amount','총 금액','number')}{field('sessions_per_week','주당 수업 횟수','number')}</div></details>
-                  <div className="ct-grid ct-dates"><label>시작일<input type="date" value={editing.start_date||''} onChange={e=>setEditing(withPeriod(editing,e.target.value,editing.form_data?.valid_months||3))}/></label><label>유효기간 (개월)<input type="number" min={1} max={120} value={editing.form_data?.valid_months??3} onChange={e=>setEditing(withPeriod(editing,editing.start_date,e.target.value))}/></label><div><span>만료일 (자동)</span><output>{editing.end_date||'—'}</output></div></div>
+                  <details open={editing._manualPlan===true||undefined}><summary>상품·요금 수동 수정</summary><div className="ct-grid">{field('plan_name','상품명')}{field('per_session_amount','회당 단가','number')}</div></details>
+                  <div className="ct-grid">{field('sessions','총 횟수','number')}<label>주당 수업 횟수<select value={editing._weeklyCustom?'custom':[1,2,3].includes(Number(editing.form_data?.sessions_per_week))?String(editing.form_data?.sessions_per_week):'custom'} onChange={e=>setEditing({...editing,_weeklyCustom:e.target.value==='custom',form_data:{...editing.form_data,sessions_per_week:e.target.value==='custom'?'':Number(e.target.value)}})}>{[1,2,3].map(x=><option key={x} value={x}>주 {x}회</option>)}<option value="custom">직접 입력</option></select></label>{(editing._weeklyCustom||![1,2,3].includes(Number(editing.form_data?.sessions_per_week)))&&field('sessions_per_week','주당 횟수 직접 입력','number')}</div>
+                  <div className="ct-grid ct-dates"><label>시작일<input type="date" value={editing.start_date||''} onChange={e=>setEditing({...editing,start_date:e.target.value,form_data:{...editing.form_data,period_start:e.target.value}})}/></label><div><span>유효기간</span><output>{editing.form_data?._open_ended?'종결 시까지':editing.end_date||'—'}</output></div>{!editing.form_data?._open_ended&&<button type="button" className="ct-button" onClick={()=>setEditing({...editing,end_date:'',form_data:{...editing.form_data,_open_ended:true,period_end:''}})}>종결 시까지로 변경</button>}</div>
                 </section>
-                <section className="ct-card"><h3><UserCheck size={17}/>보호자 및 이용자 정보</h3><div className="ct-grid">{field('guardian','보호자')}{field('guardian_relation','관계')}{field('birth','생년월일','date')}{field('address','주소')}{field('health_note','기저질환')}{field('medications','복용 약')}{field('allergies','알레르기')}{field('emergency_contact','응급 연락처','tel')}{field('emergency_relation','응급연락 관계')}</div></section>
+                <section className="ct-card"><h3><UserCheck size={17}/>보호자 및 이용자 정보</h3><div className="ct-grid">{field('guardian','보호자')}{field('guardian_relation','관계')}{field('birth','생년월일','date')}{field('address','주소')}{field('health_note','기저질환')}{field('special_notes','특이사항')}{field('medications','복용 약')}{field('allergies','알레르기')}{field('emergency_contact','응급 연락처','tel')}{field('emergency_relation','응급연락 관계')}</div></section>
               </>}
               {editing.contract_type.startsWith('employment')&&<section className="ct-card"><h3><BriefcaseBusiness size={17}/>근로 조건</h3><div className="ct-grid">
                 <label>근무 시작일<input type="date" value={editing.start_date||''} onChange={e=>setEditing({...editing,start_date:e.target.value,form_data:{...editing.form_data,hire_date:e.target.value}})}/></label>
@@ -971,7 +983,7 @@ function ContractsPage() {
               </div></section>}
               <details className="ct-card"><summary>상세 설정</summary><div className="ct-grid"><label>계약서 제목<input value={editing.title||''} onChange={e=>setEditing({...editing,title:e.target.value,_customTitle:true})}/></label><label>상태<input readOnly value="초안"/></label><label>작성일<input type="date" value={editing.contract_date||''} onChange={e=>setEditing({...editing,contract_date:e.target.value})}/></label><label>내부 메모<input value={editing.note||''} onChange={e=>setEditing({...editing,note:e.target.value})}/></label></div><button type="button" className="ct-button" onClick={()=>void save()}>초안 저장</button></details>
             </>:<>
-              <article className="ct-paper"><h3>{editing.title||cleanLabel(typeLabel(editing.contract_type))}</h3><dl className="ct-metadata"><div><dt>대상자</dt><dd>{editing.subject_name||'—'}</dd></div><div><dt>작성일</dt><dd>{editing.contract_date||'—'}</dd></div>{editing.contract_type==='member_unified'&&<><div><dt>상품 · 횟수</dt><dd>{editing.form_data?.plan_name||editing.form_data?.plan||'—'} · {editing.form_data?.sessions||0}회</dd></div><div><dt>총 금액</dt><dd>{won(editing.form_data?.total_amount)}</dd></div><div><dt>이용 기간</dt><dd>{editing.start_date||'—'} ~ {editing.end_date||'—'}</dd></div></>}</dl><div className="ct-document">{editing._viewOnly?resolvedBody(editing):applyTemplateVars(editing.body||'',editing)}</div></article>
+              <article className="ct-paper"><h3>{editing.title||cleanLabel(typeLabel(editing.contract_type))}</h3><dl className="ct-metadata"><div><dt>대상자</dt><dd>{editing.subject_name||'—'}</dd></div><div><dt>작성일</dt><dd>{editing.contract_date||'—'}</dd></div>{editing.contract_type==='member_unified'&&<><div><dt>상품 · 횟수</dt><dd>{editing.form_data?.plan_name||editing.form_data?.plan||'—'} · {editing.form_data?.sessions||0}회</dd></div><div><dt>총 금액</dt><dd>{won(editing.form_data?.total_amount)}</dd></div><div><dt>이용 기간</dt><dd>{editing.start_date||'—'} ~ {editing.form_data?._open_ended?'종결 시까지':editing.end_date||'—'}</dd></div></>}</dl><div className="ct-document">{editing._viewOnly?resolvedBody(editing):applyTemplateVars(editing.body||'',editing)}</div></article>
               {!editing._viewOnly&&<section className="ct-card ct-checks"><h3><ListChecks size={17}/>필수 확인 및 동의</h3>{(CONTRACT_CHECKS[editing.contract_type]||[]).map(c=><label key={c.key}><input type="checkbox" checked={editing.form_data?.[c.key]===true} onChange={e=>setEditing({...editing,signature:'',counter_signature:'',_signatureKey:null,form_data:{...editing.form_data,[c.key]:e.target.checked}})}/><span>{c.label}</span></label>)}</section>}
               <section className="ct-card" aria-label="서명"><h3><PenLine size={17}/>당사자 서명</h3><div className="ct-grid ct-signatures">{(['signature','counter_signature'] as const).map(role=><div key={`${editing.contract_type}-${role}`}><h4>{role==='signature'?(editing.subject_kind==='staff'?'근로자·서약자':'회원·법정대리인'):'센터 대표·담당자'}</h4>{editing._viewOnly?(validSignature(editing[role])?<img src={editing[role]} alt="서명"/>:editing[role]==='seal'?<CenterSeal size={65}/>:<p>미서명</p>):<InlineContractPad value={editing[role]} disabled={isSaving||!canSign(editing,false)} onChange={image=>updateSignature(role,image)}/>}</div>)}</div>{!editing._viewOnly&&!canSign(editing,false)&&<p className="ct-note">필수 확인 항목에 동의한 후 서명할 수 있습니다.</p>}</section>
             </>}
@@ -987,7 +999,7 @@ function ContractsPage() {
 
 function validSignature(v:unknown):v is string{return typeof v==='string'&&/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(v);}
 function cleanLabel(value:string){return value.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu,'').trim();}
-function won(v:any){return `${Number(v||0).toLocaleString('ko-KR')}원`;}
+function won(v:any){return `${Number(v||0).toLocaleString('ko-KR',{maximumFractionDigits:2})}원`;}
 function withPeriod(ed:any,start:string,months:any){
   const n=Number(months);let end='';
   if(/^\d{4}-\d{2}-\d{2}$/.test(start||'')&&Number.isInteger(n)&&n>=1&&n<=120){const [y,m,d]=start.split('-').map(Number);const max=new Date(Date.UTC(y,m-1+n+1,0)).getUTCDate();const target=Date.UTC(y,m-1+n,Math.min(d,max));end=new Date(target-86400000).toISOString().slice(0,10);}
