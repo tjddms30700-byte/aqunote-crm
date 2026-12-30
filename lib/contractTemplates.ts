@@ -193,24 +193,12 @@ const MEMBER_UNIFIED_TPL = `▶ 아쿠수중운동센터 회원 통합 이용계
 · 연락처: {{phone}}
 · 주소: {{address}}
 
-제3조 【선택 요금제】
-회원은 아래 요금제 또는 별도로 합의한 상품 중 하나를 선택합니다.
-
-  {{check_standard}} STANDARD
-     → 일대일 맞춤 수중재활 · 기초기능 회복 프로그램
-
-  {{check_advanced}} ADVANCED
-     → 집중 재활 · 운동 효과 극대화
-
-  {{check_premium}} PREMIUM
-     → 마스터 전담 / 특수 맞춤 케어 및 프리미엄 솔루션
-
-회당 수업시간은 40분이며, 이 시간은 수중재활로만 진행합니다.
-{{other_plan_line}}선택 요금제: {{plan}}
-회당 수강료: ₩{{per_session_amount}}
-이용 기간: {{period_start}} ~ {{period_end}}
-이용 횟수: {{sessions}}회 (주 {{sessions_per_week}}회 고정)
-총 결제금액: ₩{{total_amount}}
+제3조 【프로그램 및 수강료】
+선택 요금제: {{plan}}
+수업 주기: 주 {{sessions_per_week}}회 고정
+회당 수강료: ₩{{per_session_amount}} (회당 40분, 수중재활 단독 진행)
+이용 기간: {{period_start}} ~ 종결 시까지
+※ 매월 실제 결제 금액은 해당 월의 편성 횟수(월 4~5회 등)에 회당 수강료를 곱하여 산정하며, 프로그램 또는 회당 수강료가 변경되는 경우 계약서를 재작성합니다.
 
 제4조 【월 정액 선납제 및 사전 재결제】
 ${AQUA_PREPAY}
