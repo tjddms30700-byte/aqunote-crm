@@ -51,7 +51,7 @@ type SaveOptions = {
   memberId: string; date: string; status: string | null;
   slot?: any; existing?: any; extra?: Record<string, any>; orgId?: string | null;
   slotStatus?: string; timeSlot?: string | null;
-  signatureOnly?: boolean; resolvePending?: boolean;
+  signatureOnly?: boolean; respectSignatureStatus?: boolean; resolvePending?: boolean;
   selectedMembershipId?: string | null; historicalHandling?: "deduct" | "link_only"; allowAutoUnique?: boolean;
   deferInvalidMembership?: boolean;
 };
@@ -93,7 +93,7 @@ export async function saveActualAttendance(options: SaveOptions): Promise<{
       throw new Error('먼저 시간표에서 실제 수업을 등록하거나 연결한 뒤 출결을 저장해주세요.');
     }
     const states: Record<string,string> = { present:'done',done:'done',completed:'done',absent:'noshow',noshow:'noshow',sick:'sick',personal:'personal',carryover:'carryover',cancel:'cancel',scheduled:'scheduled',reserved:'scheduled' };
-    const state = options.signatureOnly ? 'done' : states[String(options.slotStatus || status || 'scheduled')];
+    const state = options.signatureOnly && !options.respectSignatureStatus ? 'done' : states[String(options.slotStatus || status || 'scheduled')];
     if (!state) throw new Error('지원하지 않는 출결 상태입니다.');
     const {data:{session}} = await supabase.auth.getSession();
     if (!session) throw new Error('직원 계정으로 다시 로그인해주세요.');

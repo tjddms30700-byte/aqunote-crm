@@ -1,261 +1,86 @@
-"use client";
-import { useEffect, useRef, useState } from "react";
-import OfficeCareActions from "./OfficeCareActions";
-import { supabase } from "@/lib/supabase";
-import { saveActualAttendance } from "@/lib/actualMembershipUsage";
-import { remainingOf, totalOf } from "@/lib/membershipFifo";
-import { signatureMembershipDecision } from "@/lib/signatureMembership";
-import { loadMemberMemberships } from "@/lib/memberMembershipQuery";
-import MembershipBalanceSummary from "@/components/MembershipBalanceSummary";
-import { X, RotateCcw, Save, Trash2 } from "lucide-react";
+'use client';
+import {useEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
+import {Check,RefreshCw,RotateCcw,Trash2,X} from 'lucide-react';
+import OfficeCareActions from './OfficeCareActions';
+import {supabase} from '@/lib/supabase';
+import {saveActualAttendance} from '@/lib/actualMembershipUsage';
+import {loadMemberMemberships} from '@/lib/memberMembershipQuery';
+import {signatureMembershipDecision} from '@/lib/signatureMembership';
+import {displayRemaining,membershipBalance} from '@/lib/membershipBalance';
+import {totalOf} from '@/lib/membershipFifo';
 
-/**
- * v3.20.1: 시간표에서 재사용 가능한 사인 출결 모달
- * - 캔버스 서명 + 상태(present/absent/sick/personal) + 서명자 역할 저장
- * - attendance 테이블 UPSERT + schedule_slots.status 동기화
- */
-export default function SignatureAttendanceModal({
-  slot, member, date, onClose, onSaved,
-}: {
-  slot: any;
-  member: any;
-  date: string;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  // ✅ v3.25.3: 훅은 무조건 최상단에서 순서대로 호출 (React Hooks 규칙 준수)
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [drawing, setDrawing] = useState(false);
-  const [hasStroke, setHasStroke] = useState(false);
-  const [status, setStatus] = useState<"present" | "absent" | "sick" | "personal">("present");
-  const [signer, setSigner] = useState<"parent" | "self" | "staff">(
-    member?.member_type === "child" ? "parent" : "self"
-  );
-  const [saving, setSaving] = useState(false);
-  // ✅ v3.20.4: 기존 서명 존재 여부
-  const [existingRow, setExistingRow] = useState<any | null>(null);
-  // ✅ v3.20.16: 회원권 자동 조회
-  const [membership, setMembership] = useState<any | null>(null);
-  const [allMemberships,setAllMemberships]=useState<any[]>([]),[membershipLoading,setMembershipLoading]=useState(true),[membershipError,setMembershipError]=useState("");
-  const [membershipMessage, setMembershipMessage] = useState("");
-  const [membershipReload,setMembershipReload]=useState(0);
-
-  useEffect(()=>{
-    if(!member?.id)return;
-    let stopped=false;
-    const refresh=async()=>{
-      setMembershipLoading(true);setMembershipError("");
-      try {
-        const data=await loadMemberMemberships(member.id);if(stopped)return;
-        const resolution=signatureMembershipDecision({...slot,member_id:member.id,event_date:date},data,existingRow);
-        setAllMemberships(data);setMembershipLoading(false);setMembership(resolution.activeMs || null);setMembershipMessage(resolution.message || "");
-      }catch(error:any){if(stopped)return;setAllMemberships([]);setMembershipLoading(false);setMembershipError(error?.message||"회원권 조회 실패");setMembership(null);setMembershipMessage(error?.message || "회원권 조회 실패. 다시 조회해주세요.");}
-    };
-    void refresh();
-    const visible=()=>{if(!document.hidden)void refresh();};
-    window.addEventListener("focus",visible);document.addEventListener("visibilitychange",visible);
-    return ()=>{stopped=true;window.removeEventListener("focus",visible);document.removeEventListener("visibilitychange",visible);};
-  },[member?.id,date,slot?.id,slot?.lesson_name,slot?.membership_id,existingRow?.membership_id,existingRow?.deduction_mode,membershipReload]);
-
-  // 기존 서명 조회
-  useEffect(() => {
-    if (!member?.id || !date) return;
-    (async () => {
-      let query = supabase.from("attendance").select("*").eq("member_id", member.id)
-        .or(`attend_date.eq.${date},date.eq.${date},attendance_date.eq.${date},session_date.eq.${date}`);
-      if (slot?.id) query = query.eq("slot_id", slot.id);
-      else if (slot?.time_slot) query = query.eq("time_slot", slot.time_slot);
-      const { data, error } = await query;
-      const match = !error && data?.length === 1 ? data[0] : null;
-      setExistingRow(match);
-      if (match?.status) setStatus(match.status);
-    })();
-  }, [member?.id, date, slot?.id]);
-
-  useEffect(() => {
-    const c = canvasRef.current; if (!c) return;
-    const ctx = c.getContext("2d"); if (!ctx) return;
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, c.width, c.height);
-    ctx.strokeStyle = "#1a1a1a";
-    ctx.lineWidth = 2.5;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-  }, []);
-
-  // ✅ v3.25.3: 모든 훅 호출 완료 후에 조건부 early return
-  if (!member || !member.id || !date) {
-    return (
-      <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={onClose}>
-        <div className="bg-white rounded-2xl p-6 max-w-md w-full" onClick={(e) => e.stopPropagation()}>
-          <div className="text-center">
-            <p className="text-gray-700 mb-4">⚠️ 회원 정보가 없어 서명을 진행할 수 없습니다.</p>
-            <button onClick={onClose} className="px-4 py-2 bg-gray-200 rounded-lg">닫기</button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const getPos = (e: any) => {
-    const c = canvasRef.current!;
-    const rect = c.getBoundingClientRect();
-    const scaleX = c.width / rect.width;
-    const scaleY = c.height / rect.height;
-    if (e.touches && e.touches[0]) {
-      return { x: (e.touches[0].clientX - rect.left) * scaleX, y: (e.touches[0].clientY - rect.top) * scaleY };
-    }
-    return { x: (e.clientX - rect.left) * scaleX, y: (e.clientY - rect.top) * scaleY };
-  };
-
-  function startDraw(e: any) {
-    e.preventDefault();
-    const c = canvasRef.current!; const ctx = c.getContext("2d")!;
-    const { x, y } = getPos(e);
-    ctx.beginPath(); ctx.moveTo(x, y);
-    setDrawing(true);
-  }
-  function moveDraw(e: any) {
-    if (!drawing) return;
-    e.preventDefault();
-    const c = canvasRef.current!; const ctx = c.getContext("2d")!;
-    const { x, y } = getPos(e);
-    ctx.lineTo(x, y); ctx.stroke();
-    setHasStroke(true);
-  }
-  function endDraw() { setDrawing(false); }
-
-  function clearCanvas() {
-    const c = canvasRef.current!; const ctx = c.getContext("2d")!;
-    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, c.width, c.height);
-    setHasStroke(false);
-  }
-
-  async function save() {
-    if (saving) return;
-    if (!hasStroke) return alert("서명을 그려주세요");
-    setSaving(true);
-    try {
-      const organization = (await supabase.from("organizations").select("id").limit(1).single()).data?.id;
-      const result = await saveActualAttendance({ memberId: member.id, date, status, slot, existing: existingRow, signatureOnly: true, allowAutoUnique: true, deferInvalidMembership: true,
-        orgId: organization, extra: { signature: canvasRef.current!.toDataURL("image/png"),
-          signer_role: signer, signed_at: new Date().toISOString() } });
-      alert(["✅ 사인 출결 저장 완료", result.deducted ? "선택한 회원권 1회 차감" : result.restored ? "연결 회원권 1회 복원" : "추가 차감 없음", result.warning].filter(Boolean).join("\n"));
-      onSaved();
-    } catch (error: any) { alert("저장 실패: " + (error?.message || error)); }
-    finally { setSaving(false); }
-  }
-
-  return (
-    <div className="fixed inset-0 z-[100] bg-black/60 flex items-center justify-center p-3" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[94dvh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-        <div className="px-5 py-3 border-b border-gray-100 bg-gradient-to-r from-purple-50 to-pink-50 flex items-center justify-between">
-          <div>
-            <div className="text-lg font-bold text-slate-900">✍️ 사인 출결</div>
-            <div className="text-xs text-gray-600">
-              {member?.name} · {date} {slot?.time_slot ? `· ${slot.time_slot}` : ""}
-            </div>
-          </div>
-          <button onClick={onClose} className="p-1.5 hover:bg-white/70 rounded"><X className="w-4 h-4" /></button>
-        </div>
-
-        <div className="p-4">
-          {/* ✅ v3.20.16: 회원권 정보 (몇회권 중 몇회수업 · 남은 회수) */}
-          <MembershipBalanceSummary rows={allMemberships} current={membership} memberId={member.id} loading={membershipLoading} error={membershipError} message={membershipMessage}/>
-
-          <button type="button" onClick={()=>setMembershipReload(x=>x+1)} className="text-[11px] text-slate-600 underline mb-2">회원권 다시 조회</button>
-
-          <OfficeCareActions key={slot?.id} slotId={slot?.id} purpose="signature"/>
-          {/* 동의문 */}
-          <div className="mb-3 p-2.5 bg-purple-50 border border-purple-200 rounded-lg text-[11px] text-purple-800">
-            📝 <b>본 서명으로 당일 출석이 저장되고, 사용 회원권이 지정된 경우에만 차감 처리</b>되며, 서명 정보는 출석 증빙 목적으로 보관됩니다.
-          </div>
-
-          {/* 상태 선택 */}
-          <div className="grid grid-cols-4 gap-1.5 mb-3">
-            {[
-              { v: "present",  l: "✓ 출석",   c: "bg-green-100 text-green-800 border-green-400" },
-              { v: "absent",   l: "✗ 결석",   c: "bg-gray-100 text-gray-600 border-gray-300" },
-              { v: "sick",     l: "🏥 병결",  c: "bg-gray-100 text-gray-600 border-gray-300" },
-              { v: "personal", l: "📝 개인",  c: "bg-gray-100 text-gray-600 border-gray-300" },
-            ].map(o => (
-              <button key={o.v} onClick={() => setStatus(o.v as any)}
-                className={`px-2 py-1.5 rounded-lg text-xs font-semibold border-2 transition ${status === o.v ? o.c : "bg-white text-gray-500 border-gray-200"}`}>
-                {o.l}
-              </button>
-            ))}
-          </div>
-
-          {/* 서명자 */}
-          <div className="grid grid-cols-3 gap-1.5 mb-3">
-            {[
-              { v: "parent", l: "👪 보호자" },
-              { v: "self",   l: "👤 본인" },
-              { v: "staff",  l: "👨‍⚕️ 직원 대필" },
-            ].map(o => (
-              <button key={o.v} onClick={() => setSigner(o.v as any)}
-                className={`px-2 py-1.5 rounded-lg text-xs font-semibold border-2 transition ${signer === o.v ? "bg-purple-500 text-white border-purple-500" : "bg-white text-gray-500 border-gray-200"}`}>
-                {o.l}
-              </button>
-            ))}
-          </div>
-
-          {/* 캔버스 */}
-          <div className="relative border-2 border-purple-300 rounded-xl overflow-hidden bg-white">
-            <canvas ref={canvasRef} width={500} height={200}
-              className="w-full touch-none block"
-              onMouseDown={startDraw} onMouseMove={moveDraw} onMouseUp={endDraw} onMouseLeave={endDraw}
-              onTouchStart={startDraw} onTouchMove={moveDraw} onTouchEnd={endDraw} />
-            {!hasStroke && (
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-gray-300 text-sm">
-                이 영역에 서명해주세요
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1.5 mt-3">
-            <button onClick={clearCanvas}
-              className="flex-1 py-2 border border-gray-200 rounded-lg text-sm text-gray-600 hover:bg-gray-50 flex items-center justify-center gap-1">
-              <RotateCcw className="w-3.5 h-3.5" /> 지우기
-            </button>
-            <button onClick={save} disabled={saving || !hasStroke}
-              className="flex-[2] py-2 bg-gradient-to-r from-purple-500 to-pink-500 text-white rounded-lg text-sm font-bold hover:opacity-90 disabled:opacity-40 flex items-center justify-center gap-1">
-              <Save className="w-3.5 h-3.5" /> {saving ? "저장 중..." : "사인 저장 & 출결 처리"}
-            </button>
-          </div>
-
-          {/* ✅ v3.20.4: 기존 서명이 있을 때 취소 버튼 노출 */}
-          {existingRow && (
-            <div className="mt-3 p-3 border-2 border-red-200 bg-red-50 rounded-xl">
-              <div className="flex items-center justify-between mb-2">
-                <div className="text-xs font-bold text-red-700">⚠️ 이미 서명된 기록이 있습니다</div>
-                <div className="text-[10px] text-red-600">
-                  {existingRow.signed_at ? new Date(existingRow.signed_at).toLocaleString("ko-KR", { hour12: false }) : ""}
-                </div>
-              </div>
-              {existingRow.signature && (
-                <img src={existingRow.signature} alt="prev" className="h-12 max-w-[220px] bg-white border border-red-200 rounded mb-2" />
-              )}
-              <button onClick={async () => {
-                if (!confirm("이 서명을 취소하고 예약 상태로 되돌릴까요?\n\n• 서명 이미지 삭제\n• attendance 기록 삭제\n• 시간표 슬롯 상태 → scheduled(예약)")) return;
-                setSaving(true);
-                try {
-                  const result = await saveActualAttendance({ memberId: member.id, date, status: null,
-                    slot, existing: existingRow, slotStatus: "scheduled" });
-                  if (result.warning) alert(result.warning);
-                } catch (error: any) { setSaving(false); return alert("취소 실패: " + (error?.message || error)); }
-                setSaving(false);
-                alert("✅ 서명 취소 완료");
-                setExistingRow(null);
-                onSaved();
-              }}
-                className="w-full py-2 bg-red-500 hover:bg-red-600 text-white rounded-lg text-sm font-bold flex items-center justify-center gap-1">
-                <Trash2 className="w-3.5 h-3.5" /> 서명 취소 · 예약으로 되돌리기
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
+const choices=[['present','출석'],['absent','노쇼'],['sick','병결'],['personal','개인사정'],['carryover','이월'],['cancel','취소']] as const;
+type Status=typeof choices[number][0];
+const signers=[['parent','학부모'],['self','본인'],['staff','직원']] as const;
+type Signer=typeof signers[number][0];
+function normalizeStatus(value:string):Status {
+ const mapped=({done:'present',completed:'present',noshow:'absent',carried_over:'carryover',cancelled:'cancel'} as Record<string,string>)[value]||value;
+ return choices.some(([v])=>v===mapped)?mapped as Status:'present';
+}
+export default function SignatureAttendanceModal({slot,member,date,onClose,onSaved,existingAttendance}:{slot:any;member:any;date:string;onClose:()=>void;onSaved:()=>void|Promise<void>;existingAttendance?:any}) {
+ const canvas=useRef<HTMLCanvasElement>(null), dialog=useRef<HTMLDivElement>(null), pointer=useRef<number|null>(null), busy=useRef(false);
+ const [mounted,setMounted]=useState(false),[saving,setSaving]=useState(false),[ink,setInk]=useState(false),[status,setStatus]=useState<Status>(()=>normalizeStatus(existingAttendance?.status||slot?.status||''));
+ const [signer,setSigner]=useState<Signer>(existingAttendance?.signer_role|| (member?.member_type==='child'?'parent':'self'));
+ const [previous,setPrevious]=useState<any>(existingAttendance||null),[reload,setReload]=useState(0),[balance,setBalance]=useState<{rows:any[];current:any;loading:boolean;error:boolean}>({rows:[],current:null,loading:true,error:false});
+ const [error,setError]=useState('');
+ const close=()=>{if(!busy.current)onClose();};
+ useEffect(()=>{setMounted(true);},[]);
+ useEffect(()=>{
+  if(!mounted)return;
+  const opener=document.activeElement as HTMLElement|null; const body=document.body.style, prior=body.overflow;body.overflow='hidden';dialog.current?.focus({preventScroll:true});
+  const ctx=canvas.current?.getContext('2d');if(ctx){ctx.fillStyle='#fff';ctx.fillRect(0,0,1000,540);}
+  return()=>{body.overflow=prior;opener?.focus({preventScroll:true});};
+ },[mounted]);
+ useEffect(()=>{
+  if(existingAttendance!==undefined||!slot?.id||!member?.id)return;
+  let alive=true;
+  void (async()=>{const {data}=await supabase.from('attendance').select('*').eq('slot_id',slot.id).eq('member_id',member.id).is('deleted_at',null).limit(2);if(alive&&data?.length===1){setPrevious(data[0]);setStatus(normalizeStatus(data[0].status));if(signers.some(([v])=>v===data[0].signer_role))setSigner(data[0].signer_role);}})();
+  return()=>{alive=false;};
+ },[slot?.id,member?.id,existingAttendance]);
+ useEffect(()=>{
+  if(!member?.id)return;
+  let alive=true; const read=async()=>{setBalance(b=>({...b,loading:true,error:false}));try{const rows=await loadMemberMemberships(member.id);if(!alive)return;const current=signatureMembershipDecision({...slot,member_id:member.id,event_date:date},rows,previous).activeMs||null;setBalance({rows,current,loading:false,error:false});}catch{if(alive)setBalance({rows:[],current:null,loading:false,error:true});}};
+  void read(); return()=>{alive=false;};
+ },[member?.id,date,slot?.id,slot?.membership_id,slot?.lesson_name,previous,reload]);
+ function point(e:React.PointerEvent<HTMLCanvasElement>){const box=e.currentTarget.getBoundingClientRect();return [(e.clientX-box.left)*e.currentTarget.width/box.width,(e.clientY-box.top)*e.currentTarget.height/box.height] as const;}
+ function start(e:React.PointerEvent<HTMLCanvasElement>){if(busy.current||pointer.current!==null||e.button!==0)return;const ctx=e.currentTarget.getContext('2d');if(!ctx)return;e.preventDefault();pointer.current=e.pointerId;e.currentTarget.setPointerCapture(e.pointerId);ctx.strokeStyle='#0F172A';ctx.lineWidth=4;ctx.lineCap='round';ctx.lineJoin='round';ctx.beginPath();ctx.moveTo(...point(e));}
+ function move(e:React.PointerEvent<HTMLCanvasElement>){if(pointer.current!==e.pointerId)return;const ctx=e.currentTarget.getContext('2d');if(ctx){ctx.lineTo(...point(e));ctx.stroke();setInk(true);}}
+ function end(e:React.PointerEvent<HTMLCanvasElement>){if(pointer.current===e.pointerId)pointer.current=null;}
+ function reset(){if(busy.current||!canvas.current)return;const ctx=canvas.current.getContext('2d');if(ctx){ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.current.width,canvas.current.height);}pointer.current=null;setInk(false);}
+ async function save(remove=false){
+  if(busy.current||!member?.id||!date||(!remove&&(!ink||!canvas.current)))return;
+  if(remove&&!window.confirm('기존 서명을 취소하고 이 수업을 예약 상태로 되돌릴까요?'))return;
+  busy.current=true;setSaving(true);setError('');
+  try{
+   const extra=remove?undefined:{signature:canvas.current!.toDataURL('image/png'),signer_role:signer,signed_at:new Date().toISOString()};
+   const result=await saveActualAttendance({memberId:member.id,date,status:remove?null:status,slot,existing:previous,slotStatus:remove?'scheduled':undefined,signatureOnly:!remove,respectSignatureStatus:!remove,allowAutoUnique:true,deferInvalidMembership:true,extra});
+   if(result.warning)window.alert(result.warning);
+   await onSaved();
+  }catch(e:any){setError(e?.message||'저장하지 못했습니다. 다시 시도해주세요.');}
+  finally{busy.current=false;setSaving(false);}
+ }
+ if(!mounted)return null;
+ const totals=membershipBalance(balance.rows,balance.current,member?.id);
+ const count=balance.loading?'잔여 조회 중':balance.error?'잔여 조회 실패':`총 잔여 ${totals.totalRemaining}회${balance.current?` (현재권 ${displayRemaining(balance.current)}/${totalOf(balance.current)}회)`:''}`;
+ const valid=Boolean(member?.id&&date);
+ return createPortal(<div className="as-overlay" onClick={e=>{if(e.target===e.currentTarget)close();}}>
+  <div className={`as-modal${valid?'':' as-empty'}`} ref={dialog} role="dialog" aria-modal="true" aria-labelledby="as-title" tabIndex={-1} onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();close();}if(e.key==='Tab'){const items=Array.from(dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled),a[href]')||[]).filter(x=>x.getClientRects().length);const first=items[0],last=items[items.length-1];if(e.shiftKey&&(document.activeElement===first||document.activeElement===dialog.current)){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}}}>
+   <header className="as-header"><h2 id="as-title">출석 사인</h2><button type="button" className="as-icon" aria-label="닫기" disabled={saving} onClick={close}><X size={20}/></button></header>
+   {!valid?<p className="as-consent">회원 또는 수업일을 확인할 수 없습니다.</p>:<div className="as-layout">
+    <div className="as-left">
+     <div className="as-summary"><div><strong title={`${member.name||'회원'} · ${slot?.time_slot||''} ${slot?.lesson_name||''}`}>{member.name||'회원'}{slot?.time_slot?` · ${String(slot.time_slot).slice(0,5)}`:''}{slot?.lesson_name?` ${slot.lesson_name}`:''}</strong><span>{count}</span></div><button type="button" className="as-icon" aria-label="잔여 새로고침" title="잔여 새로고침" disabled={balance.loading||saving} onClick={()=>setReload(n=>n+1)}><RefreshCw size={15}/></button></div>
+     <div role="group" aria-label="출결 상태" className="as-choice">{choices.map(([key,label])=><button type="button" className="as-control whitespace-nowrap" disabled={saving} aria-pressed={status===key} key={key} onClick={()=>setStatus(key)}>{label}</button>)}</div>
+     <div role="group" aria-label="서명자" className="as-choice as-signers">{signers.map(([key,label])=><button type="button" className="as-control" disabled={saving} aria-pressed={signer===key} key={key} onClick={()=>setSigner(key)}>{label}</button>)}</div>
+     <div className="as-secondary"><OfficeCareActions key={slot?.id} slotId={slot?.id} purpose="signature" compact/>{previous?.signature&&<button type="button" className="as-text" disabled={saving} onClick={()=>void save(true)}><Trash2 size={13}/>기존 서명 취소</button>}</div>
     </div>
-  );
+    <div className="as-right">
+     <div className="as-pad"><canvas ref={canvas} width={1000} height={540} aria-label="서명 입력" onPointerDown={start} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}/>{!ink&&<span className="as-placeholder">이 영역에 서명해 주세요</span>}<button type="button" className="as-redraw as-control" disabled={saving||!ink} onClick={reset}><RotateCcw size={13}/>다시 그리기</button></div>
+     <p className="as-consent">서명 시 선택한 출결 상태와 회원권 차감이 처리되며, 출석 증빙 목적으로 보관됩니다.</p>
+     {error&&<p role="alert" title={error} className="as-error">{error}</p>}
+     <button type="button" className="as-done" disabled={!ink||saving} onClick={()=>void save()}><Check size={18}/>{saving?'저장 중…':'서명 완료'}</button>
+    </div>
+   </div>}
+  </div>
+ </div>,document.body);
 }

@@ -1,31 +1,27 @@
 "use client";
 
-import OfficeCareActions from '@/components/OfficeCareActions';
-import { useEffect, useState, useMemo, useRef } from "react";
+import SignatureAttendanceModal from '@/components/SignatureAttendanceModal';
+import { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
 import HomeButton from "@/components/HomeButton";
 import { supabase } from "@/lib/supabase";
 import { saveActualAttendance } from "@/lib/actualMembershipUsage";
-import { remainingOf, totalOf } from "@/lib/membershipFifo";
-import MembershipBalanceSummary from "@/components/MembershipBalanceSummary";
-import { signatureMembershipDecision } from "@/lib/signatureMembership";
-import { loadMemberMemberships } from "@/lib/memberMembershipQuery";
 import { tabletSignTargets, attendanceForSignTarget } from "@/lib/tabletSignTargets";
 import { lessonDurationMinutes } from "@/lib/lessonProduct";
 import { getActiveBranchId, useBranchWatch } from "@/lib/branchContext";
 import {
   ClipboardCheck, Home, Calendar, RefreshCw, Save, Check,
   X as XIcon, AlertCircle, User, Clock, Filter, CalendarDays,
-  FileSignature, Printer, Waves
+  FileSignature, Printer, Waves, Download, PenLine
 } from "lucide-react";
 
 /* ✅ v3.31.0: 파스텔 톤 단일 드롭다운 (Select Box) 용 상태 옵션 */
 const STATUS_OPTIONS = [
-  { value: "present",  label: "출석",     color: "bg-emerald-50 text-emerald-700 border-emerald-200", icon: "🟢", pill: "badge-present" },
-  { value: "absent",   label: "노쇼",     color: "bg-rose-50 text-rose-700 border-rose-200",         icon: "🔴", pill: "badge-noshow" },
-  { value: "sick",     label: "병결",     color: "bg-amber-50 text-amber-700 border-amber-200",      icon: "🟡", pill: "badge-sick" },
-  { value: "personal", label: "개인사정", color: "bg-orange-50 text-orange-700 border-orange-200",   icon: "🟠", pill: "badge-personal" },
-  { value: "carryover",label: "이월",     color: "bg-sky-50 text-sky-700 border-sky-200",            icon: "🔵", pill: "badge-carryover" },
+  { value: "present",  label: "출석",     color: "bg-emerald-50 text-emerald-700 border-emerald-200", icon: "", pill: "badge-present" },
+  { value: "absent",   label: "노쇼",     color: "bg-rose-50 text-rose-700 border-rose-200",         icon: "", pill: "badge-noshow" },
+  { value: "sick",     label: "병결",     color: "bg-amber-50 text-amber-700 border-amber-200",      icon: "", pill: "badge-sick" },
+  { value: "personal", label: "개인사정", color: "bg-orange-50 text-orange-700 border-orange-200",   icon: "", pill: "badge-personal" },
+  { value: "carryover",label: "이월",     color: "bg-sky-50 text-sky-700 border-sky-200",            icon: "", pill: "badge-carryover" },
   { value: "cancel",   label: "취소",     color: "bg-slate-100 text-slate-600 border-slate-200",     icon: "⚪", pill: "badge-cancel" },
 ];
 function statusMeta(s: string) { return STATUS_OPTIONS.find(x => x.value === s); }
@@ -146,7 +142,7 @@ export default function AttendancePage() {
 
     let finalMembers = rawMembers;
     if (missingIds.length > 0) {
-      console.warn(`[v3.36.2] ⚠️ 슬롯은 있는데 members에 없는 회원 ${missingIds.length}명 - DB 보강:`, missingIds);
+      console.warn(`[v3.36.2] ⚠ 슬롯은 있는데 members에 없는 회원 ${missingIds.length}명 - DB 보강:`, missingIds);
       const { data: extraMembers } = await supabase.from("members")
         .select("id, name, member_type, guardian_name, branch_id, deleted_at, status")
         .in("id", missingIds);
@@ -211,7 +207,7 @@ export default function AttendancePage() {
     // 진단 로그 - 반복예약 회원 누락 상황 실시간 확인
     const missingInMembers = Array.from(memberIds).filter(id => !memberMap.has(id));
     if (missingInMembers.length > 0) {
-      console.warn(`[v3.36.2] ⚠️ todayMembers 생성 시 누락 발생 - 슬롯으로 프록시 생성:`, missingInMembers);
+      console.warn(`[v3.36.2] ⚠ todayMembers 생성 시 누락 발생 - 슬롯으로 프록시 생성:`, missingInMembers);
       activeSlots.forEach((s: any) => {
         if (s.member_id && !memberMap.has(s.member_id)) {
           memberMap.set(s.member_id, {
@@ -361,99 +357,13 @@ export default function AttendancePage() {
   };
 
   return (
-    <main className="max-w-7xl mx-auto px-3 md:px-6 py-6 md:py-10 ca-workspace min-h-screen">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <div className="flex items-center gap-2 md:gap-3">
-          <HomeButton />
-          <span className="text-gray-300">/</span>
-          <h1 className="text-xl md:text-3xl font-bold text-aqu-900 flex items-center gap-2">
-            <ClipboardCheck className="w-6 h-6 md:w-7 md:h-7 text-teal-500" /> 회원 · 출결 관리
-          </h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <input type="date" value={date} onChange={e => setDate(e.target.value)}
-            className="px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-aqu-400 focus:outline-none" />
-          <button onClick={() => setDate(todayStr())}
-            className="px-3 py-2 bg-aqu-50 border border-aqu-200 text-aqu-700 rounded-lg text-xs hover:bg-aqu-100">
-            오늘
-          </button>
-        </div>
-      </div>
-
-      {/* ✅ v3.20.3: 회원 DB / 출결장 / 사인 이력 통합 뷰 전환 */}
-      <div className="flex items-center gap-2 mb-4 border-b border-gray-200 pb-2 flex-wrap">
-        <Link href="/members"
-          className="px-4 py-2 rounded-lg text-sm font-semibold bg-white border border-aqu-200 text-aqu-700 hover:bg-aqu-50 flex items-center gap-1">
-          <Waves className="w-4 h-4" /> 회원 DB
-        </Link>
-        <Link href="/attendance"
-          className="px-4 py-2 rounded-lg text-sm font-semibold bg-teal-600 text-white shadow-sm flex items-center gap-1">
-          <ClipboardCheck className="w-4 h-4" /> 출결장
-        </Link>
-        <Link href="/attendance/signatures"
-          className="px-4 py-2 rounded-lg text-sm font-semibold bg-white border border-purple-200 text-purple-700 hover:bg-purple-50 flex items-center gap-1">
-          <FileSignature className="w-4 h-4" /> ✍️ 사인 출결 이력
-        </Link>
-        <Link href="/schedule"
-          className="px-4 py-2 rounded-lg text-sm font-semibold bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 flex items-center gap-1">
-          <Calendar className="w-4 h-4" /> 시간표
-        </Link>
-      </div>
-
-      {/* ✅ v3.20.2: 사인 출결 이력 배너 */}
-      <div className="mb-3">
-        <Link href="/attendance/signatures"
-          className="block p-3 bg-gradient-to-r from-purple-500 to-pink-500 hover:opacity-95 rounded-xl text-white shadow-md">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <FileSignature className="w-5 h-5" />
-              <div>
-                <div className="font-bold text-sm">✍️ 사인 출결 이력 리스트</div>
-                <div className="text-[11px] opacity-90">서명 내역 조회 · 프린트 · CSV 임에이트</div>
-              </div>
-            </div>
-            <div className="flex items-center gap-1 text-xs bg-white/20 px-2 py-1 rounded-lg">
-              <Printer className="w-3.5 h-3.5" /> 보기
-            </div>
-          </div>
-        </Link>
-      </div>
-
-      {/* ✅ v3.14.1: 뷰 전환 (출결장 vs 사인입장) */}
-      <div className="flex flex-wrap items-center gap-2 mb-3">
-        <div className="flex bg-white border border-teal-200 rounded-lg p-1 text-xs">
-          <button onClick={() => setView("list")}
-            className={`px-3 py-1.5 rounded flex items-center gap-1 ${view === "list" ? "bg-teal-600 text-white shadow" : "text-gray-600"}`}>
-            📋 출결장
-          </button>
-          <button onClick={() => setView("sign")}
-            className={`px-3 py-1.5 rounded flex items-center gap-1 ${view === "sign" ? "bg-purple-600 text-white shadow" : "text-gray-600"}`}>
-            ✍️ 태블릿 사인 입장
-          </button>
-        </div>
-      </div>
-
-      {/* 모드 전환 (대상 회원 범위) */}
-      <div className="flex flex-wrap items-center gap-2 mb-4">
-        <div className="flex bg-white border border-aqu-100 rounded-lg p-1 text-xs">
-          <button onClick={() => setMode("schedule")}
-            className={`px-3 py-1.5 rounded flex items-center gap-1 ${mode === "schedule" ? "bg-aqu-600 text-white" : "text-gray-600"}`}>
-            <CalendarDays className="w-3.5 h-3.5" /> 이 날 수업 회원만
-          </button>
-          <button onClick={() => setMode("all")}
-            className={`px-3 py-1.5 rounded flex items-center gap-1 ${mode === "all" ? "bg-aqu-600 text-white" : "text-gray-600"}`}>
-            <User className="w-3.5 h-3.5" /> 전체 회원
-          </button>
-        </div>
-        <div className="text-xs text-gray-500 flex items-center gap-1">
-          {mode === "schedule" ? (
-            <>💡 <b>{date}</b> 시간표에 예약된 회원 <b>{todayMembers.length}명</b></>
-          ) : (
-            <>💡 전체 활성 회원 <b>{todayMembers.length}명</b></>
-          )}
-        </div>
-      </div>
+    <main className="max-w-7xl mx-auto px-3 md:px-6 py-6 md:py-10 ca-workspace as-attendance min-h-screen">
+      <header className="as-att-toolbar">
+        <div className="as-att-row"><div className="as-att-group"><HomeButton/><h1><ClipboardCheck size={21}/>회원 · 출결 관리</h1></div><div className="as-att-group">
+          <Link href="/attendance/signatures" className="as-control"><FileSignature size={15}/>사인 이력</Link><button className="as-control" onClick={()=>printSignatureHistory(date,members,attendance)}><Printer size={15}/>프린트</button><button className="as-control" onClick={()=>exportSignedDay(date,members,attendance)}><Download size={15}/>CSV 내보내기</button>
+        </div></div>
+        <div className="as-att-row"><div className="as-att-group"><button className="as-control" aria-pressed={view==='list'} onClick={()=>setView('list')}><ClipboardCheck size={15}/>출결장</button><button className="as-control" aria-pressed={view==='sign'} onClick={()=>setView('sign')}><PenLine size={15}/>태블릿 출석부</button><Link className="as-control" href="/members">회원 DB</Link><Link className="as-control" href="/schedule">시간표</Link></div><div className="as-att-group"><input className="as-control" type="date" aria-label="출결일" value={date} onChange={e=>setDate(e.target.value)}/><button className="as-control" onClick={()=>setDate(todayStr())}>오늘</button><select className="as-control" aria-label="회원 범위" value={mode} onChange={e=>setMode(e.target.value as 'schedule'|'all')}><option value="schedule">당일 수업 회원</option><option value="all">전체 회원</option></select><span className="as-muted">{todayMembers.length}명</span></div></div>
+      </header>
 
       {/* ✅ v3.14.1: 사인 입장 모드 */}
       {view === "sign" && (
@@ -467,12 +377,11 @@ export default function AttendancePage() {
 
       {/* 사인 모달 */}
       {signTarget && (
-        <SignaturePadModal
+        <SignatureAttendanceModal
           member={signTarget}
           date={date}
-          orgId={null}
           existingAttendance={attendanceForSignTarget(signTarget, attendance, date)}
-          scheduleSlot={signTarget._signSlot || null}
+          slot={signTarget._signSlot || null}
           onClose={() => setSignTarget(null)}
           onSaved={async () => { setSignTarget(null); await loadAll(); }}
         />
@@ -482,10 +391,10 @@ export default function AttendancePage() {
       {view === "list" && (
         <div className="grid grid-cols-2 md:grid-cols-6 gap-2 md:gap-3 mb-4">
           <KPI title="대상 회원"       val={stat.total + "명"}       color="text-sky-700" />
-          <KPI title="🟢 출석"        val={stat.present + "명"}     color="text-emerald-600" />
-          <KPI title="🔴 결석(전체)"  val={stat.absentTotal + "명"} color="text-rose-600" />
-          <KPI title="🟡 병결"        val={stat.sick + "명"}        color="text-amber-600" />
-          <KPI title="🟠 개인사정"    val={stat.personal + "명"}    color="text-orange-600" />
+          <KPI title=" 출석"        val={stat.present + "명"}     color="text-emerald-600" />
+          <KPI title=" 결석(전체)"  val={stat.absentTotal + "명"} color="text-rose-600" />
+          <KPI title=" 병결"        val={stat.sick + "명"}        color="text-amber-600" />
+          <KPI title=" 개인사정"    val={stat.personal + "명"}    color="text-orange-600" />
           <KPI title="미체크"          val={stat.unchecked + "명"}   color="text-slate-500" />
         </div>
       )}
@@ -545,7 +454,7 @@ export default function AttendancePage() {
                         {m.member_type === "child" ? "아동" : "성인"}
                       </span>
                       {isChanged && <span className="ml-2 text-[9px] px-1.5 py-0.5 bg-yellow-200 text-yellow-800 rounded">변경</span>}
-                      {mSlots.length >= 2 && <span className="ml-1 text-[9px] px-1.5 py-0.5 bg-purple-200 text-purple-800 rounded font-bold">연타임 {mSlots.length}</span>}
+                      {mSlots.length >= 2 && <span className="ml-1 text-[9px] px-1.5 py-0.5 bg-sky-200 text-sky-800 rounded font-bold">연타임 {mSlots.length}</span>}
                     </div>
                     <div className="text-[10px] text-gray-500">30일: {m.rate}%</div>
                   </div>
@@ -632,7 +541,7 @@ export default function AttendancePage() {
                           <Link href={`/members/${m.id}`} className="text-aqu-700 hover:underline font-medium">
                             {m.name}
                           </Link>
-                          {mSlots.length >= 2 && <span className="ml-1 text-[9px] px-1.5 py-0.5 bg-purple-200 text-purple-800 rounded font-bold">연타임 {mSlots.length}</span>}
+                          {mSlots.length >= 2 && <span className="ml-1 text-[9px] px-1.5 py-0.5 bg-sky-200 text-sky-800 rounded font-bold">연타임 {mSlots.length}</span>}
                           {isChanged && <span className="ml-2 text-[9px] px-1.5 py-0.5 bg-yellow-200 text-yellow-800 rounded">변경</span>}
                         </>
                       ) : (
@@ -675,10 +584,10 @@ export default function AttendancePage() {
                         return (
                           <div className="flex flex-col items-center gap-0.5">
                             {savedAt && (
-                              <div className="text-gray-600">💾 {savedAt}</div>
+                              <div className="text-gray-600"> {savedAt}</div>
                             )}
                             {deducted && (
-                              <div className="text-orange-600 font-medium">🔻 {deducted}</div>
+                              <div className="text-orange-600 font-medium"> {deducted}</div>
                             )}
                             {mode === "pending" && <button onClick={async () => {
                               try {
@@ -689,7 +598,7 @@ export default function AttendancePage() {
                             }} className="px-2 py-1 rounded border border-amber-300 bg-amber-50 text-amber-800 font-semibold">차감 확인</button>}
                             {mode && (
                               <span className={`px-1.5 py-0.5 rounded font-semibold ${mode === "auto" ? "bg-emerald-100 text-emerald-700" : "bg-blue-100 text-blue-700"}`}>
-                                {mode === "pending" ? "회원권 확인 대기" : mode === "auto" ? "🤖 자동" : "✋ 수동"}
+                                {mode === "pending" ? "회원권 확인 대기" : mode === "auto" ? " 자동" : "✋ 수동"}
                               </span>
                             )}
                           </div>
@@ -711,8 +620,8 @@ export default function AttendancePage() {
                       <button
                         onClick={async () => {
                           const msg = sl.time_slot
-                            ? `⚠️ 정말로 완전 삭제하시겠습니까? (복구 불가)\n\n회원: ${m.name}\n날짜: ${date}\n시간: ${sl.time_slot}\n\n💡 시간표 예약 + 관련 출결 기록이 DB에서 완전 삭제됩니다.`
-                            : `⚠️ 정말로 완전 삭제하시겠습니까? (복구 불가)\n\n회원: ${m.name}\n날짜: ${date}\n\n💡 시간표 예약 + 관련 출결 기록이 DB에서 완전 삭제됩니다.`;
+                            ? `⚠ 정말로 완전 삭제하시겠습니까? (복구 불가)\n\n회원: ${m.name}\n날짜: ${date}\n시간: ${sl.time_slot}\n\n 시간표 예약 + 관련 출결 기록이 DB에서 완전 삭제됩니다.`
+                            : `⚠ 정말로 완전 삭제하시겠습니까? (복구 불가)\n\n회원: ${m.name}\n날짜: ${date}\n\n 시간표 예약 + 관련 출결 기록이 DB에서 완전 삭제됩니다.`;
                           if (!confirm(msg)) return;
                           // ✅ v3.26.0: 시간표(schedule_slots)를 기점으로 완전 삭제
                           // 1) schedule_slots HARD DELETE (시간표 자체 제거)
@@ -744,7 +653,7 @@ export default function AttendancePage() {
                         className="text-red-500 hover:text-red-700 hover:bg-red-50 rounded p-1.5 transition"
                         title="시간표 + 출결 완전 삭제 (복구 불가)"
                       >
-                        🗑️
+                        
                       </button>
                     </td>
                   </tr>
@@ -769,7 +678,7 @@ export default function AttendancePage() {
       {/* 시간표 → 출결 자동 반영 안내 */}
       {view === "list" && (
         <div className="mt-4 p-3 bg-aqu-50/50 border border-aqu-100 rounded-xl text-xs text-aqu-800">
-          🔗 <b>연동 정보</b>: 출결을 저장하면 시간표에도 자동으로 반영됩니다 (출석→완료, 결석→노쇼, 병결→병결)
+           <b>연동 정보</b>: 출결을 저장하면 시간표에도 자동으로 반영됩니다 (출석→완료, 결석→노쇼, 병결→병결)
         </div>
       )}
     </main>
@@ -785,45 +694,13 @@ function KPI({ title, val, color }: any) {
   );
 }
 
-/* ✅ v3.14.1: 태블릿 출석부 – 큰 카드로 모든 회원을 나열해 놀고, 학부모/직원이 파드에 사인 */
-function SignInBoard({ date, members, attendance, onOpenSign }: any) {
-  const [search, setSearch] = useState("");
-  // ✅ v3.16.1: 사인 이력 표 프린트용 필터
-  const [showHistory, setShowHistory] = useState(false);
-  const [histMemberId, setHistMemberId] = useState("");
-  // ✅ v3.26.8: hydration mismatch 방지
-  const [histFrom, setHistFrom] = useState<string>("");
-  const [histTo, setHistTo] = useState<string>("");
-  useEffect(() => {
-    setHistFrom(new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10));
-    setHistTo(new Date().toISOString().slice(0, 10));
-  }, []);
-
-  // ✅ v3.25.2: attend_date가 timestamp일 때 substring(0,10) 정규화 - 사인입장 크래시 방지
-  const todayRecs = (attendance || []).filter((a: any) => {
-    if (!a || !a.attend_date) return false;
-    const ad = typeof a.attend_date === "string"
-      ? a.attend_date.substring(0, 10)
-      : new Date(a.attend_date).toISOString().substring(0, 10);
-    return ad === date;
-  });
-  const recMap = new Map<string, any>();
-  todayRecs.forEach((r: any) => { if (r?.member_id) recMap.set(r.member_id, r); });
-
-  const filtered = (members || []).filter((m: any) =>
-    m && (!search.trim() || (m.name || "").toLowerCase().includes(search.trim().toLowerCase()))
-  );
-
   // ✅ v3.16.1: 사인 이력 프린트 함수
-  function printSignatureHistory() {
+  function printSignatureHistory(date:string,members:any[],attendance:any[]) {
     const memberMap = new Map<string, any>();
     (members || []).forEach((m: any) => memberMap.set(m.id, m));
 
     const signedRecs = (attendance || [])
-      .filter((a: any) => !!a.signature)
-      .filter((a: any) => (!histMemberId || a.member_id === histMemberId))
-      .filter((a: any) => (!histFrom || normDate(a.attend_date) >= histFrom))
-      .filter((a: any) => (!histTo || normDate(a.attend_date) <= histTo))
+      .filter((a: any) => !!a.signature && !a.deleted_at && normDate(a.attend_date || a.date || a.attendance_date || a.session_date) === date)
       .sort((a: any, b: any) => (b.attend_date || "").localeCompare(a.attend_date || "") || (b.signed_at || "").localeCompare(a.signed_at || ""));
 
     if (signedRecs.length === 0) {
@@ -834,7 +711,7 @@ function SignInBoard({ date, members, attendance, onOpenSign }: any) {
     const w = window.open("", "_blank", "width=1000,height=1200");
     if (!w) { alert("팝업 차단을 해제해주세요"); return; }
 
-    const memberName = histMemberId ? (memberMap.get(histMemberId)?.name || "-") : "전체 회원";
+    const memberName = "전체 회원";
     const escapeHtml = (s: any) => String(s || "").replace(/[&<>"']/g, (c: string) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] || c));
 
     const rows = signedRecs.map((r: any, i: number) => {
@@ -845,12 +722,12 @@ function SignInBoard({ date, members, attendance, onOpenSign }: any) {
         <tr>
           <td>${i + 1}</td>
           <td><b>${escapeHtml(m.name || "-")}</b><br/><span class="sub">${m.member_type === "child" ? "아동" : "성인"}${m.guardian_name ? " · " + escapeHtml(m.guardian_name) : ""}</span></td>
-          <td>${r.attend_date || "-"}</td>
-          <td>${r.time_slot || "-"}</td>
-          <td><span class="badge">${st?.label || r.status || "-"}</span></td>
+          <td>${escapeHtml(r.attend_date || "-")}</td>
+          <td>${escapeHtml(r.time_slot || "-")}</td>
+          <td><span class="badge">${escapeHtml(st?.label || r.status || "-")}</span></td>
           <td>${signer}</td>
-          <td>${r.signed_at ? String(r.signed_at).replace("T", " ").slice(0, 19) : "-"}</td>
-          <td class="sig-cell">${r.signature ? `<img src="${r.signature}" alt="sig" />` : ""}</td>
+          <td>${escapeHtml(r.signed_at ? String(r.signed_at).replace("T", " ").slice(0, 19) : "-")}</td>
+          <td class="sig-cell">${typeof r.signature==='string' && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(r.signature) ? `<img src="${escapeHtml(r.signature)}" alt="서명" />` : ""}</td>
         </tr>
       `;
     }).join("");
@@ -875,11 +752,11 @@ td.sig-cell img { max-width: 130px; max-height: 55px; object-fit: contain; }
 .btn-close { background: #e5e7eb; color: #111; }
 </style></head><body>
 <div class="toolbar no-print">
-  <button class="btn-print" onclick="window.print()">🖨️ 인쇄 / PDF</button>
+  <button class="btn-print" onclick="window.print()"> 인쇄 / PDF</button>
   <button class="btn-close" onclick="window.close()">❌ 닫기</button>
 </div>
 <h1>출석 사인 이력부</h1>
-<div class="sub-title">아쿠수중운동센터 · 회원: <b>${escapeHtml(memberName)}</b> · 기간: ${histFrom} ~ ${histTo} · 총 ${signedRecs.length}건</div>
+<div class="sub-title">아쿠수중운동센터 · 회원: <b>${escapeHtml(memberName)}</b> · 기간: ${escapeHtml(date)} · 총 ${signedRecs.length}건</div>
 <table>
   <thead>
     <tr>
@@ -901,365 +778,18 @@ td.sig-cell img { max-width: 130px; max-height: 55px; object-fit: contain; }
     setTimeout(() => { w.focus(); w.print(); }, 500);
   }
 
-  return (
-    <div className="bg-white rounded-2xl shadow-md border border-purple-100 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <div>
-          <div className="text-lg font-bold text-purple-700 flex items-center gap-2">
-            ✍️ 태블릿 출석부
-          </div>
-          <div className="text-xs text-gray-500">
-            회원 카드를 터치해 사인으로 출석을 기록하세요 (학부모/직원 사인 저장)
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          {/* ✅ v3.16.1: 사인 이력 프린트 버튼 */}
-          <button onClick={() => setShowHistory(!showHistory)}
-            className="px-3 py-2 bg-white border-2 border-purple-300 text-purple-700 rounded-lg text-xs font-bold hover:bg-purple-50">
-            📄 사인 이력 프린트
-          </button>
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="🔍 회원명 검색..."
-            className="px-3 py-2 border border-purple-200 rounded-lg text-sm w-full md:w-64 focus:outline-none focus:ring-2 focus:ring-purple-300"
-          />
-        </div>
-      </div>
-
-      {/* ✅ v3.16.1: 사인 이력 프린트 패널 */}
-      {showHistory && (
-        <div className="bg-purple-50 border-2 border-purple-200 rounded-xl p-3 mb-4">
-          <div className="text-xs font-bold text-purple-800 mb-2">📄 사인 이력 프린트</div>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-2 mb-2">
-            <div>
-              <div className="text-[10px] text-purple-700 mb-1">회원 선택</div>
-              <select value={histMemberId} onChange={(e) => setHistMemberId(e.target.value)}
-                className="w-full px-2 py-1.5 border border-purple-200 rounded text-sm bg-white">
-                <option value="">전체 회원</option>
-                {(members || []).map((m: any) => (
-                  <option key={m.id} value={m.id}>{m.name} ({m.member_type === "child" ? "아동" : "성인"})</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <div className="text-[10px] text-purple-700 mb-1">시작일</div>
-              <input type="date" value={histFrom} onChange={(e) => setHistFrom(e.target.value)}
-                className="w-full px-2 py-1.5 border border-purple-200 rounded text-sm bg-white" />
-            </div>
-            <div>
-              <div className="text-[10px] text-purple-700 mb-1">종료일</div>
-              <input type="date" value={histTo} onChange={(e) => setHistTo(e.target.value)}
-                className="w-full px-2 py-1.5 border border-purple-200 rounded text-sm bg-white" />
-            </div>
-            <div className="flex items-end">
-              <button onClick={printSignatureHistory}
-                className="w-full px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded text-sm font-bold">
-                🖨️ 프린트 생성
-              </button>
-            </div>
-          </div>
-          <div className="text-[10px] text-purple-700">💡 예: 손민오 회원 · 5월 1일 · 5월 2일 사인 기록이 표로 모두 표시되며, 서명 이미지가 함께 인쇄됩니다.</div>
-        </div>
-      )}
-
-      {filtered.length === 0 ? (
-        <div className="text-center py-16 text-gray-400">
-          <ClipboardCheck className="w-12 h-12 mx-auto mb-2 opacity-30" />
-          <p>표시할 회원이 없습니다.</p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3">
-          {filtered.filter((m: any) => m && m.id).map((m: any) => {
-            // ✅ v3.26.3: null 방어 + 사인 완료 시 status 표시 강화
-            const rec = attendanceForSignTarget(m, attendance, date);
-            const signed = !!rec?.signature;
-            const status = rec?.status;
-            const bgClass = signed
-              ? (status === "present" ? "bg-green-100 border-green-400"
-                : status === "absent" ? "bg-red-100 border-red-400"
-                : status === "sick" ? "bg-orange-100 border-orange-400"
-                : status === "personal" ? "bg-blue-100 border-blue-400"
-                : "bg-purple-50 border-purple-400")
-              : status === "present" ? "bg-green-50 border-green-300"
-              : status === "absent" ? "bg-red-50 border-red-300"
-              : status === "sick" ? "bg-orange-50 border-orange-300"
-              : "bg-white border-gray-200 hover:bg-purple-50";
-            // ✅ v3.26.3: 사인 완료 시 상태 라벨 정확히 표시 (예: "✓ 출석")
-            const statusInfo = status ? statusMeta(status) : null;
-            const statusLabel = signed
-              ? (statusInfo?.label ? `✓ ${statusInfo.label}` : "✓ 사인 완료")
-              : status
-                ? (statusInfo?.label || "상태")
-                : "터치해서 사인";
-            return (
-              <button
-                key={m._signKey || m.id}
-                onClick={() => onOpenSign && onOpenSign(m)}
-                className={`p-4 rounded-2xl border-2 transition-all text-left shadow-sm hover:shadow-md ${bgClass}`}
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <div className="text-base font-bold text-gray-800 truncate">{m.name || "-"}</div>
-                  {signed && <span className="text-xs text-purple-600">✓ 사인</span>}
-                </div>
-                <div className="text-[10px] text-gray-500 mb-2">
-                  {m._signSlot && <div className="font-semibold text-slate-700 mb-1">{m._signSlot.time_slot} · {m._signSlot.lesson_name || "수업"}{lessonDurationMinutes(m._signSlot.lesson_name) ? ` · ${lessonDurationMinutes(m._signSlot.lesson_name)}분` : ""}</div>}
-                  {m.member_type === "child" ? "🧒 아동" : "👤 성인"}
-                  {m.guardian_name ? ` · ${m.guardian_name}` : ""}
-                </div>
-                <div className="text-xs text-purple-700 font-semibold">
-                  {signed ? "사인 수정" : statusLabel}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
+function exportSignedDay(date:string,members:any[],attendance:any[]) {
+ const names=new Map(members.map(m=>[m.id,m.name]));
+ const rows=attendance.filter(a=>!a.deleted_at&&a.signature&&normDate(a.attend_date||a.date||a.attendance_date||a.session_date)===date);
+ if(!rows.length){alert('선택한 날짜에 서명 기록이 없습니다.');return;}
+ const csv=(value:any)=>{let text=String(value??'');if(/^[\s]*[=+\-@]|^[\t\r\n]/.test(text))text="'"+text;return '"'+text.replace(/"/g,'""')+'"';};
+ const lines=[['회원','수업일','수업시간','출결','서명자','서명 시각'],...rows.map(a=>[names.get(a.member_id)||'회원',date,a.time_slot,statusMeta(a.status)?.label||a.status,({parent:'학부모',self:'본인',staff:'직원'} as Record<string,string>)[a.signer_role]||'',a.signed_at])];
+ const url=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(r=>r.map(csv).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=`출석_사인_${date}.csv`;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-
-/* ✅ v3.14.1: 사인패드 모달 (Canvas 기반) */
-function SignaturePadModal({ member, date, orgId, existingAttendance, scheduleSlot, onClose, onSaved }: any) {
-  // ✅ v3.25.3: 훅은 반드시 조건문 이전에 모두 호출 (React Hooks 규칙)
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [drawing, setDrawing] = useState(false);
-  const [hasStroke, setHasStroke] = useState(false);
-  const [status, setStatus] = useState<"present" | "absent" | "sick" | "personal">(existingAttendance?.status || "present");
-  const [signer, setSigner] = useState<"parent" | "self" | "staff">(member?.member_type === "child" ? "parent" : "self");
-  const [saving, setSaving] = useState(false);
-  // ✨ v3.32.2: 회원권 잔여 + 최근 결석(보강필요) 상태
-  const [memberInfo, setMemberInfo] = useState<{
-    allMs?: any[]; activeMs: any | null;
-    remain: number;
-    total: number;
-    loading: boolean; message?: string; reason?: string; error?: string;
-  }>({ activeMs: null, remain: 0, total: 0, loading: true });
-
-  const [membershipReload, setMembershipReload] = useState(0);
-  // 공용 조회: 전체 보유권을 조회하고 실패·소진·만료·상품 불일치를 구분한다.
-  useEffect(() => {
-    if (!member?.id) return;
-    let stopped=false;
-    const refresh=async()=>{
-      setMemberInfo((old:any)=>({...old,loading:true,error:undefined}));
-      try {
-        const allMs=await loadMemberMemberships(member.id);
-        if(stopped)return;
-        const context={...(scheduleSlot || {}),member_id:member.id,event_date:date};
-        const resolution=signatureMembershipDecision(context,allMs,existingAttendance);
-        const activeMs=resolution.activeMs;
-        setMemberInfo({allMs,activeMs,remain:remainingOf(activeMs),total:totalOf(activeMs),loading:false,message:resolution.message,reason:resolution.reason});
-      } catch(error:any){
-        if(stopped)return;
-        setMemberInfo({activeMs:null,remain:0,total:0,loading:false,error:error?.message || "회원권 조회 실패. 다시 조회해주세요.",reason:"query_error"});
-      }
-    };
-    void refresh();
-    const visible=()=>{if(!document.hidden)void refresh();};
-    window.addEventListener("focus",visible);document.addEventListener("visibilitychange",visible);
-    return ()=>{stopped=true;window.removeEventListener("focus",visible);document.removeEventListener("visibilitychange",visible);};
-  },[member?.id,date,existingAttendance?.membership_id,existingAttendance?.deduction_mode,scheduleSlot?.id,scheduleSlot?.membership_id,scheduleSlot?.lesson_name,membershipReload]);
-
-  useEffect(() => {
-    // ✅ v3.25.3: member 없어도 훅은 실행되고, 캔버스 초기화만 조건부로 건너뜀
-    if (!member || !member.id) return;
-    const c = canvasRef.current;
-    if (!c) return;
-    const ctx = c.getContext("2d");
-    if (!ctx) return;
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, c.width, c.height);
-    ctx.strokeStyle = "#1a1a1a";
-    ctx.lineWidth = 2.5;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    if (existingAttendance?.signature) {
-      const img = new Image();
-      img.onload = () => { ctx.drawImage(img, 0, 0, c.width, c.height); setHasStroke(true); };
-      img.src = existingAttendance.signature;
-    }
-  }, [existingAttendance, member]);
-
-  // ✅ v3.25.3: 훅 호출 완료 후에 조건부 early return (Hooks 규칙 준수)
-  if (!member || !member.id || !date) {
-    return (
-      <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={onClose}>
-        <div className="bg-white rounded-2xl p-6 max-w-md w-full" onClick={(e) => e.stopPropagation()}>
-          <div className="text-center">
-            <p className="text-gray-700 mb-4">⚠️ 회원 정보가 없어 서명을 진행할 수 없습니다.</p>
-            <button onClick={onClose} className="px-4 py-2 bg-gray-200 rounded-lg">닫기</button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const getPos = (e: any) => {
-    const c = canvasRef.current!;
-    const rect = c.getBoundingClientRect();
-    const scaleX = c.width / rect.width;
-    const scaleY = c.height / rect.height;
-    if (e.touches && e.touches[0]) {
-      return { x: (e.touches[0].clientX - rect.left) * scaleX, y: (e.touches[0].clientY - rect.top) * scaleY };
-    }
-    return { x: (e.clientX - rect.left) * scaleX, y: (e.clientY - rect.top) * scaleY };
-  };
-
-  const start = (e: any) => {
-    e.preventDefault();
-    const ctx = canvasRef.current?.getContext("2d");
-    if (!ctx) return;
-    const { x, y } = getPos(e);
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    setDrawing(true);
-  };
-  const move = (e: any) => {
-    if (!drawing) return;
-    e.preventDefault();
-    const ctx = canvasRef.current?.getContext("2d");
-    if (!ctx) return;
-    const { x, y } = getPos(e);
-    ctx.lineTo(x, y);
-    ctx.stroke();
-    setHasStroke(true);
-  };
-  const end = () => setDrawing(false);
-
-  // ✅ v3.26.5: "다시 그리기" = 캔버스만 지움 (새로 그려서 저장하면 기존 사인이 덮어쓰임)
-  const clear = () => {
-    const c = canvasRef.current;
-    if (!c) return;
-    const ctx = c.getContext("2d");
-    if (!ctx) return;
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, c.width, c.height);
-    setHasStroke(false);
-  };
-
-  // ✅ v3.26.5: 사인 완전 삭제 (DB에서 attendance 기록까지 지우고 시간표를 scheduled로 복원)
-  async function deleteSignature() {
-    if (saving || !confirm(`${member?.name || ""} · ${date} 서명을 취소하고 예약으로 되돌릴까요?\n연결된 사용 회원권만 복원하며 미연결 과거 기록은 복원하지 않습니다.`)) return;
-    setSaving(true);
-    try {
-      const result = await saveActualAttendance({ memberId: member.id, date, status: null,
-        slot: scheduleSlot, existing: existingAttendance, slotStatus: "scheduled" });
-      if (result.warning) alert(result.warning);
-      onSaved && (await onSaved("서명 취소 완료"));
-    } catch (error: any) { alert("취소 실패: " + (error?.message || error)); }
-    finally { setSaving(false); }
-  }
-
-  async function save() {
-    if (saving) return;
-    if (!hasStroke) { alert("사인을 입력해주세요"); return; }
-    setSaving(true);
-    try {
-      const organization = orgId || (await supabase.from("organizations").select("id").limit(1).single()).data?.id;
-      const result = await saveActualAttendance({ memberId: member.id, date, status, signatureOnly: true, allowAutoUnique: true, deferInvalidMembership: true,
-        slot: scheduleSlot, existing: existingAttendance, orgId: organization,
-        extra: { signature: canvasRef.current!.toDataURL("image/png"), signer_role: signer,
-          signed_at: new Date().toISOString() } });
-      const message = ["사인 저장 완료", result.deducted ? "선택한 회원권 1회 차감" : result.restored ? "연결 회원권 1회 복원" : "추가 차감 없음", result.warning].filter(Boolean).join(" · ");
-      onSaved && (await onSaved(message));
-    } catch (error: any) { alert("저장 실패: " + (error?.message || error)); }
-    finally { setSaving(false); }
-  }
-
-  return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[95vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between px-5 py-4 border-b bg-purple-50 rounded-t-2xl">
-          <div>
-            <div className="text-lg font-bold text-purple-800">✍️ 출석 사인</div>
-            <div className="text-xs text-gray-600">{member?.name} · {date}{scheduleSlot?.time_slot ? ` · ${scheduleSlot.time_slot}` : ""}{scheduleSlot?.lesson_name ? ` · ${scheduleSlot.lesson_name}` : ""}</div>
-          </div>
-          <button onClick={onClose} className="text-gray-500 hover:text-gray-800 text-2xl leading-none">×</button>
-        </div>
-
-        <div className="p-5 space-y-4">
-          {/* ✨ v3.32.2: 회원권 잔여 + 보강필요 안내 카드 */}
-          {!memberInfo.loading && (
-            <div className="grid grid-cols-1 gap-3">
-              {/* 회원권 잔여 */}
-              <MembershipBalanceSummary rows={memberInfo.allMs||[]} current={memberInfo.activeMs} memberId={member.id} error={memberInfo.error} message={memberInfo.message}/>
-
-              <button type="button" disabled={memberInfo.loading} onClick={()=>setMembershipReload(x=>x+1)} className="text-[11px] text-slate-600 underline disabled:opacity-50">회원권 다시 조회</button>
-              {/* v3.73.0: 보강 관리는 시간표 관리자 패널에서만 수행 */}
-            </div>
-          )}
-
-          {/* 출결 상태 선택 */}
-          <div>
-            <div className="text-xs font-semibold text-gray-700 mb-2">출결 상태</div>
-            <div className="flex gap-2">
-              {STATUS_OPTIONS.map((opt) => (
-                <button key={opt.value} onClick={() => setStatus(opt.value as any)}
-                  className={`flex-1 px-3 py-2 rounded-lg text-sm font-semibold border-2 ${status === opt.value ? opt.color + " border-current" : "bg-white text-gray-500 border-gray-200"}`}>
-                  {opt.icon} {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* 서명자 구분 */}
-          <div>
-            <div className="text-xs font-semibold text-gray-700 mb-2">서명자</div>
-            <div className="flex gap-2">
-              {[
-                { v: "parent", label: "👪 학부모" },
-                { v: "self", label: "🙋 본인" },
-                { v: "staff", label: "👨‍🏫 직원" },
-              ].map((s) => (
-                <button key={s.v} onClick={() => setSigner(s.v as any)}
-                  className={`flex-1 px-3 py-2 rounded-lg text-sm border-2 ${signer === s.v ? "bg-purple-100 text-purple-800 border-purple-400" : "bg-white text-gray-500 border-gray-200"}`}>
-                  {s.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* ✅ v3.16.1: 출석 확인 동의문 */}
-          <div className="bg-purple-50 border-2 border-purple-200 rounded-xl p-3">
-            <div className="text-xs font-bold text-purple-800 mb-1 flex items-center gap-1">
-              📜 출석 확인 및 동의서
-            </div>
-            <div className="text-[11px] text-purple-900 leading-relaxed bg-white rounded p-2 border border-purple-100">
-              본 서명으로 <b>당일 출석이 저장되고 지정된 회원권만 차감</b>이 처리되며,<br/>
-              서명 정보는 <b>출석 증빙 목적</b>으로 보관됩니다.
-            </div>
-          </div>
-
-          <OfficeCareActions key={scheduleSlot?.id||existingAttendance?.slot_id||'unlinked'} slotId={scheduleSlot?.id||existingAttendance?.slot_id} purpose="signature"/>
-          {/* 사인 캠버스 */}
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <div className="text-xs font-semibold text-gray-700">사인 입력</div>
-              <button onClick={clear} className="text-[11px] px-2 py-1 bg-gray-100 hover:bg-gray-200 rounded text-gray-700">다시 그리기</button>
-              {existingAttendance?.signature && (
-                <button onClick={deleteSignature} disabled={saving} className="text-[11px] px-2 py-1 bg-red-100 hover:bg-red-200 rounded text-red-700 font-bold ml-1">🗑️ 사인 삭제</button>
-              )}
-            </div>
-            <canvas
-              ref={canvasRef}
-              width={640} height={220}
-              className="w-full h-[220px] bg-white border-2 border-dashed border-purple-300 rounded-lg touch-none cursor-crosshair"
-              onMouseDown={start} onMouseMove={move} onMouseUp={end} onMouseLeave={end}
-              onTouchStart={start} onTouchMove={move} onTouchEnd={end}
-            />
-            <div className="text-[10px] text-gray-400 mt-1">💡 태블릿에서는 손가락/펄으로 직접 서명해주세요</div>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2 border-t">
-            <button onClick={onClose} className="px-4 py-2 border border-gray-300 rounded-lg text-sm">취소</button>
-            <button onClick={save} disabled={saving || !hasStroke}
-              className="px-5 py-2 bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white rounded-lg text-sm font-bold">
-              {saving ? "저장 중..." : "✓ 서명 완료"}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+function SignInBoard({date,members,attendance,onOpenSign}:any) {
+ const [search,setSearch]=useState('');
+ const filtered=(members||[]).filter((m:any)=>m?.id&&String(m.name||'').toLowerCase().includes(search.trim().toLowerCase()));
+ return <section className="as-board"><div className="as-att-row"><h2><PenLine size={17}/>태블릿 출석부</h2><input aria-label="회원명 검색" placeholder="회원명 검색" className="as-control" value={search} onChange={e=>setSearch(e.target.value)}/></div>
+ {filtered.length?<div className="as-board-grid">{filtered.map((m:any)=>{const rec=attendanceForSignTarget(m,attendance,date);const signed=Boolean(rec?.signature);const present=['present','done','completed'].includes(rec?.status);const label=signed?(present?'출석완료':`${statusMeta(rec?.status)?.label||'서명'} · 서명 완료`):'사인하기';return <button type="button" key={m._signKey||m.id} className="as-member" onClick={()=>onOpenSign(m)}><strong><User size={16}/>{m.name||'회원'}</strong><span className="as-muted">{m._signSlot?`${m._signSlot.time_slot} · ${m._signSlot.lesson_name||'수업'}`:'예정 수업 없음'}</span><span className={`as-chip ${signed?(present?'good':'signed'):''}`}>{signed?<Check size={13}/>:<PenLine size={13}/>} {label}</span></button>;})}</div>:<p className="as-muted">표시할 회원이 없습니다.</p>}
+ </section>;
 }
